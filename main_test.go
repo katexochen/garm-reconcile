@@ -121,6 +121,47 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// The data of a template may be in a file that validate does not read.
+func TestTemplateThatDoesNotParse(t *testing.T) {
+	srv := garmtest.NewServer(t)
+	path := setup(t, strings.Replace(desiredState, "github:\n", `github:
+  templates:
+    custom:
+      os_type: linux
+      data: {_secret: install-script}
+`, 1))
+	writeFile(t, os.Getenv("CREDENTIALS_DIRECTORY"), "install-script", "#!/bin/sh\necho {{ .RunnerName }\n")
+	mustExecute(t, "validate", path)
+	const want = "github.templates.custom.data:"
+	for _, command := range []string{"plan", "apply"} {
+		stdout, _, err := execute(t, command, "-url", srv.URL, path)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "template: ") || stdout != "" {
+			t.Errorf("%s: error = %v, output = %q, want only an error with %q", command, err, stdout, want)
+		}
+	}
+	srv.State(func(st *garmtest.State) {
+		if len(st.Mutations) != 0 {
+			t.Errorf("mutations = %v, want none", st.Mutations)
+		}
+	})
+
+	writeFile(t, os.Getenv("CREDENTIALS_DIRECTORY"), "install-script", "#!/bin/sh\necho {{ .RunnerName }}\n")
+	if stdout := mustExecute(t, "apply", "-url", srv.URL, path); !strings.Contains(stdout, "create github template custom\n") {
+		t.Errorf("apply printed %q, want it to create the template", stdout)
+	}
+
+	path = setup(t, strings.Replace(desiredState, "github:\n", `github:
+  templates:
+    custom:
+      os_type: linux
+      data: "{{ if .AgentMode }}"
+`, 1))
+	_, _, err := execute(t, "validate", path)
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("validate = %v, want it to reject the template", err)
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	path := setup(t, desiredState)
 	tests := map[string]struct {

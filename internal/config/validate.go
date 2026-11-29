@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"text/template"
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
 	commonutil "github.com/cloudbase/garm-provider-common/util"
@@ -268,6 +269,11 @@ func (t Template) validate(path string, p *problems) {
 	validateOSType(p, path, t.OSType)
 	if t.Data == "" {
 		p.addf("%s.data: must be set", path)
+	}
+	// Garm parses the data like this, without a name, functions or options
+	// of its own. The line of the error follows the name.
+	if _, err := template.New("").Parse(t.Data); err != nil {
+		p.addf("%s.data:%s", path, strings.TrimPrefix(err.Error(), "template: :"))
 	}
 }
 

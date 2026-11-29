@@ -232,6 +232,12 @@ template or one that garm ships, like `github_linux`. A declared template takes
 precedence over a shipped one of the same name. Without `template`, the
 template garm ships for the OS is used.
 
+The data of a template is a Go
+[text/template](https://pkg.go.dev/text/template), which garm renders without
+functions of its own. A literal `{{` has to be written as `{{ "{{" }}`.
+`validate` checks that the data parses. Data that is read from a file with
+`_secret` is only checked by `plan` and `apply`.
+
 Templates that garm ships are never changed or deleted. Templates that exist
 in garm without being declared cannot be used, as `-prune` deletes them. The OS
 type of a template cannot be changed.
@@ -355,6 +361,9 @@ them are settings of the [controller](#controller), like
   garm, as every runner is handed the bundle when it is set up.
 - On garm v0.2.2, GitHub credentials lose the rate limit they reserve unless
   they declare `reserve_usage_enabled` and `reserve_usage_percentage`.
+
+A [template](#templates) whose data does not parse is an error of `validate`,
+`plan` and `apply`, also where garm v0.2.1 would take it.
 
 ## systemd
 

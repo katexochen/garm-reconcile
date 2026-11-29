@@ -173,6 +173,32 @@ func TestTemplateErrors(t *testing.T) {
 		}
 	})
 
+	// Garm v0.2.2 does not take what gets past the validation of the state.
+	t.Run("template that does not parse", func(t *testing.T) {
+		cfg := withTemplate()
+		srv := initialized(t, cfg)
+		for name, change := range map[string]string{"nixos": "update", "other": "create"} {
+			cfg.GitHub.Templates[name] = config.Template{OSType: "linux", Data: "echo {{ .RunnerName }"}
+
+			rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
+			err := rec.Ensure(context.Background())
+			if err == nil || !strings.Contains(err.Error(), change+" github template "+name) || !strings.Contains(err.Error(), "invalid template") {
+				t.Errorf("Ensure() = %v, want garm to refuse to %s the template %s", err, change, name)
+			}
+			delete(cfg.GitHub.Templates, name)
+		}
+		srv.State(func(st *garmtest.State) {
+			assertEqual(t, "data", string(findTemplate(t, st, "nixos").Data), "#!/bin/sh\necho install")
+		})
+
+		// Garm v0.2.1 takes it, to fail on it when it creates a runner.
+		srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.1" })
+		nixos := withTemplate().GitHub.Templates["nixos"]
+		nixos.Data = "echo {{ .RunnerName }"
+		cfg.GitHub.Templates["nixos"] = nixos
+		assertEqual(t, "changes with garm v0.2.1", run{srv: srv, cfg: cfg}.ensure(t), []string{"update github template nixos (data)"})
+	})
+
 	t.Run("changed OS type", func(t *testing.T) {
 		cfg := withTemplate()
 		srv := initialized(t, cfg)

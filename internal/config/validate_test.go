@@ -17,6 +17,7 @@ package config
 import (
 	"strings"
 	"testing"
+	"text/template"
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
 	"github.com/cloudbase/garm/params"
@@ -98,6 +99,20 @@ func TestValidate(t *testing.T) {
 		withScaleSet(func(s *ScaleSet) { s.OSArch = arch })(cfg)
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("architecture %s rejected: %v", arch, err)
+		}
+	}
+	for _, data := range []string{
+		"#!/bin/sh",
+		// What is in the context is only known when a runner is created.
+		`{{ if .AgentMode }}echo {{ index .ExtraContext "cache" | printf "%q" }}{{ else }}{{ .Unknown.Field }}{{ end }}`,
+		"{{- /* trimmed */ -}}\n{{ range $k, $v := .Labels }}{{ $k }}={{ $v }}\n{{ end }}",
+		`{{ define "unit" }}[Unit]{{ end }}{{ template "unit" . }}`,
+		"<secret>",
+	} {
+		cfg := validConfig()
+		cfg.GitHub.Templates = map[string]Template{"tpl": {OSType: "linux", Data: data}}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("template %q rejected: %v", data, err)
 		}
 	}
 	for _, version := range []string{"", "latest", " latest ", "v0.1.1", "0.1.1", "v1.0.0-rc1"} {
@@ -477,6 +492,31 @@ func TestValidate(t *testing.T) {
 				t.Errorf("Validate() = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestValidateTemplateThatDoesNotParse(t *testing.T) {
+	for _, data := range []string{
+		"#!/bin/sh\necho {{ .RunnerName\n",
+		"{{ if .AgentMode }}\necho agent\n",
+		"echo {{ .RunnerName }",
+		// Garm has no functions of its own.
+		"echo {{ upper .RunnerName }}",
+		`{{ define "unit" }}[Unit]{{ end }}{{ template "unit" }`,
+	} {
+		// The parser words the problem, after the line it is in.
+		_, parseErr := template.New("").Parse(data)
+		if parseErr == nil {
+			t.Fatalf("the template %q parses", data)
+		}
+		want := "gitea.templates.tpl.data:" + strings.TrimPrefix(parseErr.Error(), "template: :")
+
+		cfg := validConfig()
+		cfg.Gitea.Templates = map[string]Template{"tpl": {OSType: "linux", Data: data}}
+		err := cfg.Validate()
+		if err == nil || err.Error() != want || strings.Contains(want, "template: ") {
+			t.Errorf("Validate() with the template %q = %v, want %s", data, err, want)
+		}
 	}
 }
 

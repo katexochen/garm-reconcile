@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	texttemplate "text/template"
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
 	commonutil "github.com/cloudbase/garm-provider-common/util"
@@ -658,6 +659,9 @@ func (st *State) createTemplate(r *http.Request) (any, error) {
 	if err := create.Validate(); err != nil {
 		return nil, badRequest("invalid create params %q", err)
 	}
+	if err := st.validateTemplate(create.Data); err != nil {
+		return nil, err
+	}
 	for _, t := range st.Templates {
 		if t.Name == create.Name && t.Owner != params.SystemUser {
 			return nil, conflict("a template name already exists with the specified name")
@@ -671,6 +675,18 @@ func (st *State) createTemplate(r *http.Request) (any, error) {
 	return *template, nil
 }
 
+// validateTemplate parses the data of a template, which garm v0.2.1 does
+// not.
+func (st *State) validateTemplate(data []byte) error {
+	if !st.isV022() {
+		return nil
+	}
+	if _, err := texttemplate.New("").Parse(string(data)); err != nil {
+		return badRequest("invalid template: %v", err)
+	}
+	return nil
+}
+
 func (st *State) updateTemplate(r *http.Request) (any, error) {
 	template := st.templateByID(r.PathValue("id"))
 	if template == nil {
@@ -680,11 +696,14 @@ func (st *State) updateTemplate(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	setPointer(&template.Name, update.Name)
-	setPointer(&template.Description, update.Description)
 	if len(update.Data) > 0 {
+		if err := st.validateTemplate(update.Data); err != nil {
+			return nil, err
+		}
 		template.Data = update.Data
 	}
+	setPointer(&template.Name, update.Name)
+	setPointer(&template.Description, update.Description)
 	return *template, nil
 }
 

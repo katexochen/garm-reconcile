@@ -22,8 +22,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cloudbase/garm/params"
 
 	garmclient "github.com/katexochen/garm-reconcile/internal/garm"
 	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
@@ -112,6 +115,9 @@ func startGarm(t *testing.T) (url, version string) {
 	})
 	return fmt.Sprintf("http://127.0.0.1:%d", port), version
 }
+
+// adminPassword passes the strength check of garm.
+const adminPassword = "CbIhvLQTXCCfVROvLcJ2B7A85BGWbasV"
 
 const integrationState = `
 admin:
@@ -206,9 +212,8 @@ func TestAgainstGarm(t *testing.T) {
 	// afterwards.
 	reconcile := func(state, wantChanges string) {
 		t.Helper()
-		// The password must pass the strength check of garm.
 		credentials := t.TempDir()
-		writeFile(t, credentials, "admin-password", "CbIhvLQTXCCfVROvLcJ2B7A85BGWbasV\n")
+		writeFile(t, credentials, "admin-password", adminPassword+"\n")
 		writeFile(t, credentials, "github-token", "ghp_0000000000000000000000000000000000\n")
 		t.Setenv("CREDENTIALS_DIRECTORY", credentials)
 		t.Setenv("NOTIFY_SOCKET", "")
@@ -228,7 +233,7 @@ func TestAgainstGarm(t *testing.T) {
 		for _, secret := range []string{"garm-admin-password", "github-main-token", "github-renamed-token", "github-reserved-token", "gitea-main-token"} {
 			writeFile(t, credentials, secret, "ghp_0000000000000000000000000000000000\n")
 		}
-		writeFile(t, credentials, "garm-admin-password", "CbIhvLQTXCCfVROvLcJ2B7A85BGWbasV\n")
+		writeFile(t, credentials, "garm-admin-password", adminPassword+"\n")
 		exported := mustExecute(t, "export", "-url", url, "-username", "admin",
 			"-password-file", filepath.Join(credentials, "admin-password"))
 		exported = strings.Replace(exported, "<fill in: the email of the admin user>", "admin@example.com", 1)
@@ -425,6 +430,35 @@ delete gitea endpoint local
 		change(riscv, "")
 		reconcile(state, "")
 	}
+
+	// The templates garm ships pass for templates garm takes.
+	client, err := garmclient.NewClient(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Login(t.Context(), "admin", adminPassword); err != nil {
+		t.Fatal(err)
+	}
+	shipped, err := client.ListTemplates(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(shipped) == 0 {
+		t.Fatal("garm ships no templates")
+	}
+	slices.SortFunc(shipped, func(a, b params.Template) int { return strings.Compare(a.Name, b.Name) })
+	copies, created := "  templates:\n", ""
+	for _, template := range shipped {
+		template, err := client.GetTemplate(t.Context(), template.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := writeFile(t, t.TempDir(), template.Name, string(template.Data))
+		copies += fmt.Sprintf("    copy-of-%s:\n      os_type: %s\n      data: {_secret: %s}\n", template.Name, template.OSType, data)
+		created += fmt.Sprintf("create github template copy-of-%s\n", template.Name)
+	}
+	change("github:\n", "github:\n"+copies)
+	reconcile(state, created)
 
 	// This controller is not configured to manage webhooks.
 	change("    my-org:\n", "    my-org:\n      install_webhook: true\n")
