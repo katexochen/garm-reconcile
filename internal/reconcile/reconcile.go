@@ -131,6 +131,10 @@ type Reconciler struct {
 	forges []*forge
 	opts   Options
 
+	// release is the release of the controller, which is known once the
+	// controller info was read.
+	release controllerRelease
+
 	// releasedWebhooks holds the IDs of the entities whose webhook was
 	// removed because the webhook URL of the controller changes.
 	releasedWebhooks map[string]bool
@@ -160,12 +164,21 @@ func New(client *garm.Client, cfg *config.Config, opts Options) *Reconciler {
 
 // Ensure creates and updates resources until garm has everything that is
 // declared. It initializes the controller if needed and never deletes
-// anything.
+// anything. A release of garm that is not supported is refused before
+// anything but the admin user is created.
 func (r *Reconciler) Ensure(ctx context.Context) error {
 	if err := r.authenticate(ctx); err != nil {
 		return err
 	}
-	if err := r.ensureController(ctx); err != nil {
+	// Garm only tells its version once the admin user is logged in.
+	info, err := r.client.ControllerInfo(ctx)
+	if err != nil {
+		return fmt.Errorf("reading the controller settings: %w", err)
+	}
+	if r.release, err = readRelease(info.Version); err != nil {
+		return err
+	}
+	if err := r.ensureController(ctx, info); err != nil {
 		return err
 	}
 	for _, f := range r.forges {
@@ -261,11 +274,9 @@ func loginError(username string, err error) error {
 	return fmt.Errorf("logging in as %s: %w", username, err)
 }
 
-func (r *Reconciler) ensureController(ctx context.Context) error {
-	info, err := r.client.ControllerInfo(ctx)
-	if err != nil {
-		return fmt.Errorf("reading the controller settings: %w", err)
-	}
+// ensureController updates the settings of the controller, of which info
+// is what garm has.
+func (r *Reconciler) ensureController(ctx context.Context, info params.ControllerInfo) error {
 	want := r.cfg.Controller
 	backoff := uint(defaultJobAgeBackoff)
 	if want.MinimumJobAgeBackoff != nil {
@@ -302,7 +313,7 @@ func (r *Reconciler) ensureController(ctx context.Context) error {
 			return err
 		}
 	}
-	err = r.apply(Change{Action: Update, Kind: KindController, Fields: fields}, func() error {
+	err := r.apply(Change{Action: Update, Kind: KindController, Fields: fields}, func() error {
 		return r.client.UpdateController(ctx, update)
 	})
 	if err != nil {

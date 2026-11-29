@@ -347,21 +347,34 @@ func TestExportWithProfile(t *testing.T) {
 	}
 }
 
-func TestRejectedLoginHasItsOwnExitStatus(t *testing.T) {
+// TestFailuresThatRunningAgainDoesNotFix checks that they have an exit
+// status of their own.
+func TestFailuresThatRunningAgainDoesNotFix(t *testing.T) {
 	srv := garmtest.NewServer(t)
 	path := setup(t, desiredState)
 	mustExecute(t, "apply", "-url", srv.URL, path)
-
-	writeFile(t, os.Getenv("CREDENTIALS_DIRECTORY"), "admin-password", "changed\n")
-	_, _, err := execute(t, "apply", "-url", srv.URL, path)
-	if got := exitStatus(err); got != exitLoginRejected {
-		t.Errorf("exit status %d for %v, want %d", got, err, exitLoginRejected)
+	wantNoRetry := func(what string, args ...string) {
+		t.Helper()
+		_, _, err := execute(t, args...)
+		if got := exitStatus(err); err == nil || got != exitNoRetry {
+			t.Errorf("%s: exit status %d for %v, want %d", what, got, err, exitNoRetry)
+		}
 	}
 
-	_, _, err = execute(t, "apply", "-url", "http://127.0.0.1:1", "-wait", "10ms", path)
+	_, _, err := execute(t, "apply", "-url", "http://127.0.0.1:1", "-wait", "10ms", path)
 	if got := exitStatus(err); err == nil || got != 1 {
 		t.Errorf("exit status %d for %v, want 1", got, err)
 	}
+
+	srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.0" })
+	wantNoRetry("plan with a release that is not supported", "plan", "-url", srv.URL, path)
+	wantNoRetry("apply with a release that is not supported", "apply", "-url", srv.URL, path)
+	passwordFile := filepath.Join(os.Getenv("CREDENTIALS_DIRECTORY"), "admin-password")
+	wantNoRetry("export from a release that is not supported",
+		"export", "-url", srv.URL, "-username", "admin", "-password-file", passwordFile)
+
+	writeFile(t, os.Getenv("CREDENTIALS_DIRECTORY"), "admin-password", "changed\n")
+	wantNoRetry("apply with a rejected login", "apply", "-url", srv.URL, path)
 }
 
 // TestApplyNotifiesSystemd checks that the service is reported as started

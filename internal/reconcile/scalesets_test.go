@@ -363,19 +363,30 @@ func TestEnsureRejectsAmbiguousScaleSets(t *testing.T) {
 	}
 }
 
+// Garm keeps a scale set that GitHub fails to delete. Garm v0.2.1 reports
+// success nevertheless.
 func TestPruneReportsScaleSetThatGarmKeeps(t *testing.T) {
-	cfg := withScaleSet()
-	srv := initialized(t, cfg)
-	srv.State(func(st *garmtest.State) { st.KeepDeletedScaleSets = true })
-	delete(cfg.GitHub.Organizations["my-org"].ScaleSets, "coco-set")
+	for version, wantErr := range map[string]string{
+		"v0.2.1": "garm did not delete the scale set",
+		"v0.2.2": "garm: Server error (HTTP 500)",
+	} {
+		cfg := withScaleSet()
+		srv := initialized(t, cfg)
+		srv.State(func(st *garmtest.State) {
+			st.Controller.Version = version
+			st.KeepDeletedScaleSets = true
+		})
+		delete(cfg.GitHub.Organizations["my-org"].ScaleSets, "coco-set")
 
-	rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
-	if err := rec.Ensure(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	err := rec.Prune(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "delete github scale set my-org/coco-set: garm did not delete the scale set") {
-		t.Errorf("Prune() = %v, want it to notice that the scale set still exists", err)
+		rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
+		if err := rec.Ensure(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		err := rec.Prune(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "delete github scale set my-org/coco-set: "+wantErr) {
+			t.Errorf("Prune() with garm %s = %v, want it to report that the scale set still exists", version, err)
+		}
+		srv.State(func(st *garmtest.State) { assertEqual(t, "scale sets", len(st.ScaleSets), 1) })
 	}
 }
 

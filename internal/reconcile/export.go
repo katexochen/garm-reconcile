@@ -69,6 +69,9 @@ func Export(ctx context.Context, client *garm.Client, username string) (*config.
 	if err != nil {
 		return nil, fmt.Errorf("reading the controller settings: %w", err)
 	}
+	if r.release, err = readRelease(info.Version); err != nil {
+		return nil, err
+	}
 	cfg.Controller = config.Controller{
 		MetadataURL:          info.MetadataURL,
 		CallbackURL:          info.CallbackURL,

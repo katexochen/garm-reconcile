@@ -57,14 +57,14 @@ func main() {
 	}
 }
 
-// exitLoginRejected is the exit status for a failure that running again does
-// not fix, so that a service manager can tell it from the others. A panic
-// exits with 2.
-const exitLoginRejected = 3
+// exitNoRetry is the exit status for a failure that running again does not
+// fix, so that a service manager can tell it from the others. A panic exits
+// with 2.
+const exitNoRetry = 3
 
 func exitStatus(err error) int {
-	if errors.Is(err, reconcile.ErrLoginRejected) {
-		return exitLoginRejected
+	if errors.Is(err, reconcile.ErrLoginRejected) || errors.Is(err, reconcile.ErrIncompatible) {
+		return exitNoRetry
 	}
 	return 1
 }

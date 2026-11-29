@@ -68,9 +68,9 @@ type State struct {
 	// UnreadableWebhooks makes the forge refuse garm access to webhooks,
 	// like it does for a token without the permission.
 	UnreadableWebhooks bool
-	// KeepDeletedScaleSets makes the controller answer requests to delete
-	// a scale set with success without deleting it, which is what garm
-	// does when GitHub fails to delete its side.
+	// KeepDeletedScaleSets makes the controller keep a scale set it is
+	// asked to delete, which is what garm does when GitHub fails to delete
+	// its side. Garm v0.2.1 answers with success nevertheless.
 	KeepDeletedScaleSets bool
 	// Mutations lists the requests that changed the state, as
 	// "METHOD /path".
@@ -107,6 +107,8 @@ func NewServer(t *testing.T) *Server {
 	t.Helper()
 	s := &Server{state: State{Entities: map[garm.EntityKind][]*Entity{}}}
 	s.state.Controller.MinimumJobAgeBackoff = 30
+	// The fake behaves like this release.
+	s.state.Controller.Version = "v0.2.2"
 	// Garm ships templates.
 	s.state.Templates = []*params.Template{{
 		ID: s.state.newID(), Name: "github_linux", OSType: commonparams.Linux,
@@ -275,6 +277,14 @@ func decode[T any](r *http.Request) (T, error) {
 		return v, badRequest("invalid request body: %v", err)
 	}
 	return v, nil
+}
+
+// isV022 reports whether the controller is of garm v0.2.2 or newer, which
+// behaves differently from v0.2.1 in places. A build that does not tell its
+// release behaves like v0.2.1.
+func (st *State) isV022() bool {
+	version, err := garm.ParseVersion(st.Controller.Version)
+	return err == nil && version.Provides(garm.Release{Major: 0, Minor: 2, Patch: 2})
 }
 
 func (st *State) newID() uint {
@@ -1182,6 +1192,9 @@ func (st *State) deleteScaleSet(r *http.Request) (any, error) {
 		return nil, badRequest("scale set is enabled; disable it first")
 	}
 	if st.KeepDeletedScaleSets {
+		if st.isV022() {
+			return nil, &apiError{http.StatusInternalServerError, "Server error", ""}
+		}
 		return nil, nil
 	}
 	st.ScaleSets = slices.DeleteFunc(st.ScaleSets, func(s *params.ScaleSet) bool { return s == set })
