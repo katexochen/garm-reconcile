@@ -549,17 +549,9 @@ func TestProxies(t *testing.T) {
 		t.Errorf("UpdateProxy() without URLs: error = %v, want a bad request", err)
 	}
 
-	// A pool of a forge instance, which is only listed with all pools.
 	srv.State(func(st *garmtest.State) {
-		st.Pools = append(st.Pools, &params.Pool{ID: "pool-of-instance", ForgeInstanceID: "instance", ProxyID: created.ID, ProxyName: "egress"})
+		st.Pools = append(st.Pools, &params.Pool{ID: "pool", ProxyID: created.ID, ProxyName: "egress"})
 	})
-	pools, err := client.ListPools(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pools) != 1 || pools[0].ProxyID != created.ID || pools[0].ProxyName != "" {
-		t.Fatalf("ListPools() = %+v, want the pool with the ID of its proxy", pools)
-	}
 	if err := client.DeleteProxy(ctx, created.ID); !garm.IsBadRequest(err) {
 		t.Errorf("DeleteProxy() of a proxy in use: error = %v, want a bad request", err)
 	}

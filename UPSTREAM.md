@@ -21,10 +21,11 @@ upstream. Where a change lands, the workaround named with it can go.
   `proxy_name` are empty next to a `template_id` and a `proxy_id`. Reconciling
   needs one `GET /pools/{id}` per pool for the extra specs. A query parameter
   to list complete pools would do.
-- **Pools of organizations and enterprises get no default bootstrap
-  timeout.** `CreateOrgPool` and `CreateEnterprisePool` in `runner/` set it
-  in the request after copying that, so garm stores none and lists none.
-  `GET /pools/{id}` reports the default in its place.
+- **Pools of organizations, enterprises and forge instances get no default
+  bootstrap timeout.** `CreateOrgPool`, `CreateEnterprisePool` and
+  `CreateForgeInstancePool` in `runner/` set it in the request after copying
+  that, so garm stores none and lists none. `GET /pools/{id}` reports the
+  default in its place.
 - **Secrets cannot be compared.** Tokens, app keys and webhook secrets are
   never returned, which is right, but nothing tells whether a stored secret is
   the declared one. A fingerprint in the response would allow sending secrets
@@ -81,10 +82,14 @@ upstream. Where a change lands, the workaround named with it can go.
 
 ## Deleting
 
-- **A proxy in use cannot be deleted, and nothing tells who uses it.**
-  Listed pools carry `proxy_id`, so `pruneProxies` reads all pools to keep a
-  proxy that a pool of a forge instance uses. The pools of a proxy in its
-  response, like `repositories` in the response of credentials, would do.
+- **Credentials that a forge instance uses fail to delete with HTTP 500.**
+  Forge instances came with v0.2.2. `DeleteGiteaCredentials` in
+  `database/sql/gitea.go` refuses for repositories and organizations with
+  HTTP 400, but does not check for forge instances. Garm then answers with
+  HTTP 500 and no details, logs a violated foreign key constraint, and the
+  forge instance keeps its credentials. garm-reconcile deletes forge
+  instances before credentials, and points out the possible cause where it
+  does not manage them.
 - **A pool with runners cannot be deleted**, and a disabled pool keeps its
   idle runners (`scaleDownOnePool` skips disabled pools). A way to ask garm to
   drain and delete a pool would replace `pruneRunners` and `deleteDrained`.
@@ -117,6 +122,12 @@ upstream. Where a change lands, the workaround named with it can go.
   Gitea deletes a busy runner where GitHub refuses. Seen in the VM test here:
   with the `workflow_job` webhook delivered, garm marks the runner `active`
   and the job survives its pool being deleted.
+- **A forge instance compares the names of endpoints with regard to case.**
+  `CreateForgeInstance` in `runner/forge_instances.go` of v0.2.2 refuses an
+  endpoint name that is not spelled like the endpoint of the credentials,
+  where garm otherwise ignores case. Workaround: `createEntity` in
+  `internal/reconcile/entities.go` sends the name the way garm spells the
+  endpoint.
 - **Garm checks on its runners every five minutes, which is not
   configurable** (`PoolReapTimeoutInterval` in `runner/common/pool.go`). An
   option in `config.toml` would do.

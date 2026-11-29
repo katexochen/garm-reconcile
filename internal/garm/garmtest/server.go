@@ -193,7 +193,6 @@ func NewServer(t *testing.T) *Server {
 			mux.Handle("POST "+prefix+"/{id}/scalesets", s.route(configured, createEntityScaleSet(kind)))
 		}
 	}
-	mux.Handle("GET /api/v1/pools", s.route(configured, (*State).listPools))
 	mux.Handle("GET /api/v1/pools/{id}", s.route(configured, (*State).getPool))
 	mux.Handle("PUT /api/v1/pools/{id}", s.route(configured, (*State).updatePool))
 	mux.Handle("DELETE /api/v1/pools/{id}", s.route(configured, (*State).deletePool))
@@ -1072,20 +1071,6 @@ func listEntityPools(kind garm.EntityKind) handler {
 		}
 		return pools, nil
 	}
-}
-
-// listPools lists the pools of all entities, among them those of forge
-// instances, which have no entity here.
-func (st *State) listPools(_ *http.Request) (any, error) {
-	pools := []params.Pool{}
-	for _, p := range st.Pools {
-		listed := *p
-		listed.ExtraSpecs = nil
-		listed.TemplateName = ""
-		listed.ProxyName = ""
-		pools = append(pools, listed)
-	}
-	return pools, nil
 }
 
 func createEntityPool(kind garm.EntityKind) handler {

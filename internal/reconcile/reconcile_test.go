@@ -87,7 +87,6 @@ type run struct {
 	cfg      *config.Config
 	dryRun   bool
 	progress func(string)
-	notice   func(string)
 	// pollInterval defaults to a millisecond.
 	pollInterval time.Duration
 }
@@ -115,7 +114,6 @@ func (r run) reconciler(t *testing.T) (*reconcile.Reconciler, *[]string) {
 		DryRun:        r.dryRun,
 		Report:        func(c reconcile.Change) { changes = append(changes, c.String()) },
 		Progress:      r.progress,
-		Notice:        r.notice,
 		PollInterval:  r.pollInterval,
 		RetryInterval: time.Millisecond,
 	}), &changes
@@ -817,6 +815,7 @@ func TestCreateEntityParamsCoverGarm(t *testing.T) {
 		reflect.TypeFor[params.CreateRepoParams](),
 		reflect.TypeFor[params.CreateOrgParams](),
 		reflect.TypeFor[params.CreateEnterpriseParams](),
+		reflect.TypeFor[params.CreateForgeInstanceParams](),
 	} {
 		for _, name := range jsonNames(upstream) {
 			if !slices.Contains(ours, name) {

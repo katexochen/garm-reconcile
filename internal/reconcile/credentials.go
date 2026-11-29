@@ -23,6 +23,7 @@ import (
 	"github.com/cloudbase/garm/params"
 
 	"github.com/katexochen/garm-reconcile/internal/config"
+	"github.com/katexochen/garm-reconcile/internal/garm"
 )
 
 func (r *Reconciler) ensureCredentials(ctx context.Context, f *forge) error {
@@ -127,7 +128,14 @@ func (r *Reconciler) pruneCredentials(ctx context.Context, f *forge) error {
 			continue
 		}
 		err := r.apply(Change{Action: Delete, Kind: f.kind("credentials"), Name: have.Name}, func() error {
-			return r.client.DeleteCredentials(ctx, f.typ, have.ID)
+			err := r.client.DeleteCredentials(ctx, f.typ, have.ID)
+			// Garm fails like this for credentials of a forge instance.
+			// A build that does not tell its release may have forge
+			// instances, which are not managed then.
+			if garm.IsServerError(err) && f.typ == params.GiteaEndpointType && r.release.parseErr != nil {
+				return fmt.Errorf("%w: if a forge instance uses the credentials, declare them", err)
+			}
+			return err
 		})
 		if err != nil {
 			return err

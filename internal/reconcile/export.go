@@ -215,7 +215,7 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 		}
 	}
 
-	for _, kind := range f.entityKinds() {
+	for _, kind := range r.entityKinds(f) {
 		entities, err := r.forgeEntities(ctx, f, kind)
 		if err != nil {
 			return err
@@ -239,6 +239,8 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 			f.cfg.Organizations = declared
 		case garm.Enterprise:
 			f.cfg.Enterprises = declared
+		case garm.ForgeInstance:
+			f.cfg.ForgeInstances = declared
 		}
 	}
 	return nil
@@ -260,7 +262,7 @@ func (r *Reconciler) exportEntity(ctx context.Context, f *forge, kind garm.Entit
 		entity.InstallWebhook = !isManualWebhook(hook, r.cfg.Controller.WebhookURL)
 	case garm.IsNotFound(err), errors.Is(err, garm.ErrNoWebhooks), garm.IsBadRequest(err):
 	default:
-		return entity, fmt.Errorf("reading the %s of %s: %w", f.kind("webhook"), name, err)
+		return entity, fmt.Errorf("reading the %s of %s: %w", f.webhookKind(kind), name, err)
 	}
 
 	pools, err := r.client.ListEntityPools(ctx, kind, have.ID)
@@ -273,12 +275,12 @@ func (r *Reconciler) exportEntity(ctx context.Context, f *forge, kind garm.Entit
 		taken := slices.ContainsFunc(sortedKeys(entity.Pools), func(other string) bool { return strings.EqualFold(other, prefix) })
 		if taken {
 			return entity, fmt.Errorf("%s %s/%s: several pools of the %s share this runner prefix, which identifies a pool",
-				f.kind("pool"), name, prefix, kind)
+				f.poolKind(kind), name, prefix, kind)
 		}
 		// Listed pools lack some of their settings.
 		pool, err := r.client.GetPool(ctx, listed.ID)
 		if err != nil {
-			return entity, fmt.Errorf("reading %s %s/%s: %w", f.kind("pool"), name, prefix, err)
+			return entity, fmt.Errorf("reading %s %s/%s: %w", f.poolKind(kind), name, prefix, err)
 		}
 		declared := poolParams(pool)
 		declared.Prefix = ""

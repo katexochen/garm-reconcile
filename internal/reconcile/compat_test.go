@@ -22,7 +22,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cloudbase/garm/params"
+
 	"github.com/katexochen/garm-reconcile/internal/config"
+	"github.com/katexochen/garm-reconcile/internal/garm"
 	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
 	"github.com/katexochen/garm-reconcile/internal/reconcile"
 )
@@ -182,6 +185,13 @@ var settingsOfV022 = []struct {
 		return archs["mainframe"] == "s390x" && archs["riscv"] == "riscv64" && archs["power"] == "ppc64le"
 	},
 }, {
+	cfg:      withForgeInstance,
+	settings: []string{"gitea.forge_instances.local"},
+	applied: func(st *garmtest.State) bool {
+		instances := st.Entities[garm.ForgeInstance]
+		return len(instances) == 1 && slices.ContainsFunc(st.Pools, func(p *params.Pool) bool { return p.ForgeInstanceID == instances[0].ID })
+	},
+}, {
 	cfg:      withProxy,
 	settings: []string{"proxies.egress", "github.organizations.my-org.pools.coco.proxy", "github.organizations.my-org.scale_sets.coco-set.proxy"},
 	applied: func(st *garmtest.State) bool {
@@ -208,8 +218,8 @@ var whyNotV022 = map[string]string{
 // and each once. Pools and scale sets require a release alike for every
 // entity, and an architecture does whichever of the new ones it is.
 func settingKinds(settings []string) []string {
-	entity := regexp.MustCompile(`^\w+\.(repositories|organizations|enterprises)\.[^.]+\.`)
-	name := regexp.MustCompile(`\b(proxies|endpoints|credentials|pools|scale_sets)\.[^.]+`)
+	entity := regexp.MustCompile(`^\w+\.(repositories|organizations|enterprises|forge_instances)\.[^.]+\.`)
+	name := regexp.MustCompile(`\b(proxies|endpoints|credentials|forge_instances|pools|scale_sets)\.[^.]+`)
 	arch := regexp.MustCompile(`\.os_arch .*$`)
 	var kinds []string
 	for _, setting := range settings {
@@ -226,6 +236,11 @@ func settingKinds(settings []string) []string {
 var requirementsOfEverything = []string{
 	"controller.allow_insecure_garm_agent",
 	"controller.garm_agent_version",
+	"gitea.forge_instances.name",
+	"gitea.forge_instances.name.pools.name.os_arch riscv64",
+	"gitea.forge_instances.name.pools.name.proxy",
+	"gitea.forge_instances.name.scale_sets.name.os_arch riscv64",
+	"gitea.forge_instances.name.scale_sets.name.proxy",
 	"gitea.organizations.name.pools.name.os_arch riscv64",
 	"gitea.organizations.name.pools.name.proxy",
 	"gitea.organizations.name.scale_sets.name.os_arch riscv64",

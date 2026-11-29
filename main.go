@@ -202,7 +202,6 @@ func (c cli) plan(ctx context.Context, args []string) error {
 			changes++
 			fmt.Fprintln(c.stdout, change)
 		},
-		Notice: func(msg string) { fmt.Fprintln(c.stderr, msg) },
 	})
 	err = rec.Ensure(ctx)
 	if errors.Is(err, reconcile.ErrNotInitialized) {
@@ -240,7 +239,6 @@ func (c cli) apply(ctx context.Context, args []string) error {
 			fmt.Fprintln(c.stderr, msg)
 			_ = sdnotify.Status(msg)
 		},
-		Notice:       func(msg string) { fmt.Fprintln(c.stderr, msg) },
 		PollInterval: c.pollInterval,
 	})
 	if err := rec.Ensure(ctx); err != nil {

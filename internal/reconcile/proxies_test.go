@@ -234,41 +234,21 @@ func TestPruneDeletesProxyAfterThePoolThatUsesIt(t *testing.T) {
 	srv.State(func(st *garmtest.State) { assertEqual(t, "proxies", len(st.Proxies), 0) })
 }
 
-// Pools of forge instances are not managed, so the proxy of one cannot be
-// taken from it and garm refuses to delete it.
-func TestPruneKeepsProxyOfUnmanagedPool(t *testing.T) {
-	cfg := desiredState()
+func TestPruneDeletesProxyAfterTheForgeInstanceThatUsesIt(t *testing.T) {
+	cfg := withForgeInstance()
+	cfg.Proxies = map[string]config.Proxy{"egress": {HTTPProxy: "http://proxy.example.com:3128"}}
+	changeForgeInstance(cfg, func(instance *config.Entity) {
+		global := instance.Pools["global"]
+		global.Proxy = "egress"
+		instance.Pools["global"] = global
+	})
 	srv := initialized(t, cfg)
-	srv.State(func(st *garmtest.State) {
-		shared := addProxy(st, "shared")
-		addProxy(st, "unused")
-		st.Pools = append(st.Pools, &params.Pool{ID: "pool-of-instance", ForgeInstanceID: "instance", ProxyID: shared.ID, ProxyName: shared.Name})
-	})
 
-	for _, dryRun := range []bool{true, false, false} {
-		var notices []string
-		r := run{srv: srv, cfg: cfg, dryRun: dryRun, notice: func(msg string) { notices = append(notices, msg) }}
-		changes := r.prune(t)
-		if dryRun || len(changes) > 0 {
-			assertEqual(t, "changes", changes, []string{"delete proxy unused"})
-		}
-		assertEqual(t, "notices", notices, []string{
-			"keeping proxy shared, which is not declared but used by a pool that garm-reconcile does not manage",
-		})
-	}
-	srv.State(func(st *garmtest.State) {
-		assertEqual(t, "proxies", len(st.Proxies), 1)
-		assertEqual(t, "pools", len(st.Pools), 2)
-		assertEqual(t, "proxy of the pool", st.Pools[1].ProxyName, "shared")
-	})
-
-	// The proxy can be declared, and is exported.
-	exported := exportedState(t, srv, cfg.Admin)
-	assertEqual(t, "exported proxies", exported.Proxies, map[string]config.Proxy{"shared": {HTTPProxy: "http://shared.example.com:3128"}})
-	var notices []string
-	r := run{srv: srv, cfg: exported, dryRun: true, notice: func(msg string) { notices = append(notices, msg) }}
-	assertEqual(t, "changes with the exported state", r.prune(t), nil)
-	assertEqual(t, "notices with the exported state", notices, nil)
+	cfg = withGitea()
+	want := []string{"delete gitea forge instance pool local/global", "delete gitea forge instance local", "delete proxy egress"}
+	assertEqual(t, "changes to plan", run{srv: srv, cfg: cfg, dryRun: true}.prune(t), want)
+	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.prune(t), want)
+	srv.State(func(st *garmtest.State) { assertEqual(t, "proxies", len(st.Proxies), 0) })
 }
 
 func TestPruneReportsProxyThatGarmKeeps(t *testing.T) {

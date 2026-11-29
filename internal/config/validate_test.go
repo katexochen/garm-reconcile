@@ -555,6 +555,48 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: "gitea.repositories.owner/repo.scale_sets: Gitea has no scale sets",
 		},
+		"forge instance of GitHub": {
+			change:  func(c *Config) { c.GitHub.ForgeInstances = map[string]Entity{"github.com": {CredentialsName: "main"}} },
+			wantErr: "github.forge_instances: GitHub has no forge instances",
+		},
+		"forge instance of an endpoint that is not declared": {
+			change: func(c *Config) {
+				withGitea(c)
+				c.Gitea.ForgeInstances = map[string]Entity{"other": {CredentialsName: "main"}}
+			},
+			wantErr: `gitea.forge_instances.other: endpoint "other" is not declared`,
+		},
+		"forge instance with credentials of another endpoint": {
+			change: func(c *Config) {
+				withGitea(c)
+				c.Gitea.Endpoints["other"] = Endpoint{APIBaseURL: "http://other/api/v1", BaseURL: "http://other"}
+				c.Gitea.ForgeInstances = map[string]Entity{"other": {CredentialsName: "main"}}
+			},
+			wantErr: `gitea.forge_instances.other.credentials_name: credentials "main" are for the endpoint "local"`,
+		},
+		"forge instance with credentials that are not declared": {
+			change: func(c *Config) {
+				withGitea(c)
+				c.Gitea.ForgeInstances = map[string]Entity{"local": {CredentialsName: "other"}}
+			},
+			wantErr: `gitea.forge_instances.local.credentials_name: credentials "other" are not declared`,
+		},
+		"forge instance with a pool that garm rejects": {
+			change: func(c *Config) {
+				withGitea(c)
+				pool := validPool()
+				pool.MinIdleRunners = 3
+				c.Gitea.ForgeInstances = map[string]Entity{"local": {CredentialsName: "main", Pools: map[string]Pool{"global": pool}}}
+			},
+			wantErr: "gitea.forge_instances.local.pools.global: min_idle_runners cannot be larger than max_runners",
+		},
+		"forge instance with a scale set": {
+			change: func(c *Config) {
+				withGitea(c)
+				c.Gitea.ForgeInstances = map[string]Entity{"local": {CredentialsName: "main", ScaleSets: map[string]ScaleSet{"set": {}}}}
+			},
+			wantErr: "gitea.forge_instances.local.scale_sets: Gitea has no scale sets",
+		},
 		"enterprise with webhook": {
 			change: func(c *Config) {
 				c.GitHub.Enterprises = map[string]Entity{"corp": {CredentialsName: "main", InstallWebhook: true}}
@@ -575,6 +617,44 @@ func TestValidate(t *testing.T) {
 				t.Errorf("Validate() = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// withGitea declares a Gitea endpoint with credentials.
+func withGitea(c *Config) {
+	c.Gitea.Endpoints = map[string]Endpoint{"local": {APIBaseURL: "http://gitea/api/v1", BaseURL: "http://gitea"}}
+	c.Gitea.Credentials = map[string]Credentials{"main": {Endpoint: "local", PAT: &PAT{OAuth2Token: "t"}}}
+}
+
+func TestValidateForgeInstance(t *testing.T) {
+	cfg := validConfig()
+	withGitea(cfg)
+	cfg.Gitea.ForgeInstances = map[string]Entity{"local": {
+		CredentialsName: "main",
+		InstallWebhook:  true,
+		Pools:           map[string]Pool{"global": validPool()},
+	}}
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("Validate() = %v, want a forge instance to be accepted", err)
+	}
+
+	// Credentials name their endpoint without regard to case, like garm.
+	cfg.Gitea.Credentials["main"] = Credentials{Endpoint: "LOCAL", PAT: &PAT{OAuth2Token: "t"}}
+	cfg.Gitea.Endpoints["LOCAL"] = cfg.Gitea.Endpoints["local"]
+	delete(cfg.Gitea.Endpoints, "local")
+	cfg.Gitea.ForgeInstances["LOCAL"] = cfg.Gitea.ForgeInstances["local"]
+	delete(cfg.Gitea.ForgeInstances, "local")
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("Validate() = %v, want the forge instance to be accepted", err)
+	}
+}
+
+func TestValidateForgeInstanceOfGitHub(t *testing.T) {
+	cfg := validConfig()
+	cfg.GitHub.ForgeInstances = map[string]Entity{"ghes": {CredentialsName: "other"}, "GHES": {}, "": {}}
+	const want = "github.forge_instances: GitHub has no forge instances"
+	if err := cfg.Validate(); err == nil || err.Error() != want {
+		t.Errorf("Validate() = %v, want only %q", err, want)
 	}
 }
 

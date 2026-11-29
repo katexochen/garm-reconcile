@@ -231,7 +231,7 @@ func TestAgainstGarm(t *testing.T) {
 		}
 
 		// What garm has can be exported and is the desired state again.
-		for _, secret := range []string{"garm-admin-password", "github-main-token", "github-renamed-token", "github-reserved-token", "gitea-main-token", "proxy-egress-password"} {
+		for _, secret := range []string{"garm-admin-password", "github-main-token", "github-renamed-token", "github-reserved-token", "gitea-main-token", "gitea-second-token", "proxy-egress-password"} {
 			writeFile(t, credentials, secret, "ghp_0000000000000000000000000000000000\n")
 		}
 		writeFile(t, credentials, "garm-admin-password", adminPassword+"\n")
@@ -425,6 +425,118 @@ delete gitea endpoint local
 		reconcile(state, "")
 	}
 
+	client, err := garmclient.NewClient(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Login(t.Context(), "admin", adminPassword); err != nil {
+		t.Fatal(err)
+	}
+	// checkListed checks that listed pools lack their extra specs and the
+	// name of their template, like in the fake of the unit tests. They have
+	// the bootstrap timeout garm stored, which is none for a pool of an
+	// organization or forge instance that was created without one: garm
+	// reports its default only for a single pool.
+	checkListed := func(pools []params.Pool) {
+		t.Helper()
+		for _, listed := range pools {
+			pool, err := client.GetPool(t.Context(), listed.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			timeout := listed.RunnerBootstrapTimeout
+			if timeout == 0 {
+				timeout = appdefaults.DefaultRunnerBootstrapTimeout
+			}
+			if listed.ExtraSpecs != nil || listed.TemplateName != "" || pool.TemplateName == "" || timeout != pool.RunnerBootstrapTimeout {
+				t.Errorf("listed pool %+v, want the pool %+v without extra specs and template name", listed, pool)
+			}
+		}
+	}
+
+	// A forge instance is created without contacting Gitea. Garm refuses
+	// to delete the template and the credentials that only it uses while
+	// it exists.
+	const forgeInstance = `gitea:
+  endpoints:
+    local:
+      api_base_url: http://127.0.0.1:1/api/v1
+      base_url: http://127.0.0.1:1
+  credentials:
+    main:
+      endpoint: local
+      pat:
+        oauth2_token: {_secret: github-token}
+    second:
+      endpoint: local
+      pat:
+        oauth2_token: {_secret: github-token}
+  templates:
+    instance:
+      os_type: linux
+      data: |
+        #!/bin/bash
+        echo install
+  forge_instances:
+    local:
+      credentials_name: main
+      pools:
+        global:
+          provider_name: incus
+          image: ubuntu
+          flavor: default
+          os_type: linux
+          os_arch: amd64
+          tags: [global]
+          max_runners: 1
+          template: instance
+          extra_specs:
+            disable_updates: true
+`
+	change("github:\n", forgeInstance+"github:\n")
+	if hasV022 {
+		// Garm spells the endpoint otherwise, which it does not ignore when
+		// it creates a forge instance.
+		create := garmclient.CreateEndpointParams{Name: "Local", APIBaseURL: "http://127.0.0.1:1/api/v1", BaseURL: "http://127.0.0.1:1"}
+		if err := client.CreateEndpoint(t.Context(), params.GiteaEndpointType, create); err != nil {
+			t.Fatal(err)
+		}
+		reconcile(state, `create gitea credentials main
+create gitea credentials second
+create gitea template instance
+create gitea forge instance local
+create gitea forge instance pool local/global
+`)
+		instances, err := client.ListEntities(t.Context(), garmclient.ForgeInstance)
+		if err != nil || len(instances) != 1 || instances[0].FullName() != "Local" {
+			t.Fatalf("ListEntities() = %v, %v, want the forge instance of Local", instances, err)
+		}
+		pools, err := client.ListEntityPools(t.Context(), garmclient.ForgeInstance, instances[0].ID)
+		if err != nil || len(pools) != 1 {
+			t.Fatalf("ListEntityPools() = %v, %v, want the pool of the forge instance", pools, err)
+		}
+		checkListed(pools)
+
+		const instanceSettings = "      credentials_name: second\n      pool_balancer_type: pack\n      agent_mode: true\n"
+		change("      credentials_name: main\n      pools:\n", instanceSettings+"      pools:\n")
+		change("          max_runners: 1\n          template: instance\n", "          max_runners: 2\n          template: instance\n")
+		reconcile(state, "update gitea forge instance local (credentials_name, pool_balancer_type, agent_mode)\nupdate gitea forge instance pool local/global (max_runners)\n")
+		state = strings.Replace(state, instanceSettings, "      credentials_name: main\n", 1)
+		state = strings.Replace(state, "          max_runners: 2\n          template: instance\n", "          max_runners: 1\n          template: instance\n", 1)
+		change(forgeInstance, "")
+		reconcile(state, `delete gitea forge instance pool Local/global
+delete gitea forge instance Local
+delete gitea template instance
+delete gitea credentials main
+delete gitea credentials second
+delete gitea endpoint Local
+`)
+	} else {
+		refused("gitea.forge_instances.local")
+		change(forgeInstance, "")
+		reconcile(state, "")
+	}
+
 	// Garm v0.2.2 fetches a new URL for the releases of garm-agent and
 	// refuses one that has none.
 	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -474,19 +586,6 @@ delete gitea endpoint local
 		reconcile(state, "")
 	}
 
-	// The templates garm ships pass for templates garm takes.
-	client, err := garmclient.NewClient(url)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := client.Login(t.Context(), "admin", adminPassword); err != nil {
-		t.Fatal(err)
-	}
-
-	// Listed pools lack their extra specs and the name of their template,
-	// like in the fake of the unit tests. They have the bootstrap timeout
-	// garm stored, which is none for a pool of an organization that was
-	// created without one: garm reports its default only for a single pool.
 	orgs, err := client.ListEntities(t.Context(), garmclient.Organization)
 	if err != nil || len(orgs) != 1 {
 		t.Fatalf("ListEntities() = %v, %v, want my-org", orgs, err)
@@ -495,24 +594,9 @@ delete gitea endpoint local
 	if err != nil {
 		t.Fatal(err)
 	}
-	allPools, err := client.ListPools(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, listed := range slices.Concat(orgPools, allPools) {
-		pool, err := client.GetPool(t.Context(), listed.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		timeout := listed.RunnerBootstrapTimeout
-		if timeout == 0 {
-			timeout = appdefaults.DefaultRunnerBootstrapTimeout
-		}
-		if listed.ExtraSpecs != nil || listed.TemplateName != "" || pool.TemplateName == "" || timeout != pool.RunnerBootstrapTimeout {
-			t.Errorf("listed pool %+v, want the pool %+v without extra specs and template name", listed, pool)
-		}
-	}
+	checkListed(orgPools)
 
+	// The templates garm ships pass for templates garm takes.
 	shipped, err := client.ListTemplates(t.Context())
 	if err != nil {
 		t.Fatal(err)

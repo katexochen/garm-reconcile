@@ -202,7 +202,7 @@ func (r *Reconciler) staleScaleSets(ctx context.Context, f *forge) ([]runnerSet,
 		return nil, nil
 	}
 	var stale []runnerSet
-	for _, kind := range f.entityKinds() {
+	for _, kind := range r.entityKinds(f) {
 		entities, err := r.forgeEntities(ctx, f, kind)
 		if err != nil {
 			return nil, err

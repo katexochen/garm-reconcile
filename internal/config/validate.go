@@ -198,6 +198,25 @@ func (f Forge) validate(path string, proxies map[string]Proxy, p *problems) {
 		}
 		f.validateEntity(entityPath, f.Enterprises[name], proxies, p)
 	}
+	if path == "github" {
+		if len(f.ForgeInstances) > 0 {
+			p.addf("github.forge_instances: GitHub has no forge instances")
+		}
+		return
+	}
+	validateNames(p, path+".forge_instances", f.ForgeInstances)
+	for _, name := range sortedKeys(f.ForgeInstances) {
+		entityPath := fmt.Sprintf("%s.forge_instances.%s", path, name)
+		instance := f.ForgeInstances[name]
+		creds, declared := f.Credentials[instance.CredentialsName]
+		switch _, endpoint := f.Endpoints[name]; {
+		case !endpoint:
+			p.addf("%s: endpoint %q is not declared", entityPath, name)
+		case declared && !strings.EqualFold(creds.Endpoint, name):
+			p.addf("%s.credentials_name: credentials %q are for the endpoint %q", entityPath, instance.CredentialsName, creds.Endpoint)
+		}
+		f.validateEntity(entityPath, instance, proxies, p)
+	}
 }
 
 // validateNames rejects names garm cannot tell apart, as it compares them
@@ -239,6 +258,11 @@ func (f Forge) validateGitea(p *problems) {
 	for _, name := range sortedKeys(f.Organizations) {
 		if len(f.Organizations[name].ScaleSets) > 0 {
 			p.addf("gitea.organizations.%s.scale_sets: Gitea has no scale sets", name)
+		}
+	}
+	for _, name := range sortedKeys(f.ForgeInstances) {
+		if len(f.ForgeInstances[name].ScaleSets) > 0 {
+			p.addf("gitea.forge_instances.%s.scale_sets: Gitea has no scale sets", name)
 		}
 	}
 }

@@ -77,7 +77,7 @@ func (r *Reconciler) pruneRunners(ctx context.Context) error {
 		}
 		names := make([]string, len(stale))
 		for i, set := range stale {
-			names[i] = set.name
+			names[i] = fmt.Sprintf("%s %s", set.kind, set.name)
 		}
 		waiting := "waiting for the runners of " + strings.Join(names, ", ")
 		if waiting != reported {

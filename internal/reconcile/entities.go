@@ -37,14 +37,14 @@ func forges(cfg *config.Config) []*forge {
 	}
 }
 
-// eachDeclaredEntity calls visit with every entity cfg declares and the path
-// of its declaration, like github.organizations.my-org.
-func eachDeclaredEntity(cfg *config.Config, visit func(path string, entity config.Entity)) {
+// eachDeclaredEntity calls visit with every entity cfg declares, its kind
+// and the path of its declaration, like github.organizations.my-org.
+func eachDeclaredEntity(cfg *config.Config, visit func(path string, kind garm.EntityKind, entity config.Entity)) {
 	for _, f := range forges(cfg) {
 		for _, kind := range f.entityKinds() {
 			declared := f.declaredEntities(kind)
 			for _, name := range sortedKeys(declared) {
-				visit(fmt.Sprintf("%s.%s.%s", f.typ, section(kind), name), declared[name])
+				visit(fmt.Sprintf("%s.%s.%s", f.typ, section(kind), name), kind, declared[name])
 			}
 		}
 	}
@@ -60,6 +60,8 @@ func section(kind garm.EntityKind) string {
 		return "organizations"
 	case garm.Enterprise:
 		return "enterprises"
+	case garm.ForgeInstance:
+		return "forge_instances"
 	}
 	panic("unknown entity kind " + string(kind))
 }
@@ -67,9 +69,57 @@ func section(kind garm.EntityKind) string {
 // entityKinds returns the kinds of entities the forge has.
 func (f *forge) entityKinds() []garm.EntityKind {
 	if f.typ == params.GiteaEndpointType {
-		return []garm.EntityKind{garm.Repository, garm.Organization}
+		return []garm.EntityKind{garm.Repository, garm.Organization, garm.ForgeInstance}
 	}
 	return []garm.EntityKind{garm.Repository, garm.Organization, garm.Enterprise}
+}
+
+// entityKinds returns the kinds of entities of the forge that are
+// reconciled.
+func (r *Reconciler) entityKinds(f *forge) []garm.EntityKind {
+	return slices.DeleteFunc(f.entityKinds(), func(kind garm.EntityKind) bool {
+		return kind == garm.ForgeInstance && !r.managesForgeInstances()
+	})
+}
+
+// managesForgeInstances reports whether forge instances are reconciled.
+// Garm has them since v0.2.2. On a controller that is not known to be of
+// that release, they cannot be declared and garm is not asked for them.
+func (r *Reconciler) managesForgeInstances() bool {
+	return r.release.provides(releaseV022)
+}
+
+// poolKind returns the kind of the pools of an entity kind. Forge instances
+// are named after their endpoint, which an organization may share.
+func (f *forge) poolKind(kind garm.EntityKind) Kind {
+	if kind == garm.ForgeInstance {
+		return f.kind("forge instance pool")
+	}
+	return f.kind("pool")
+}
+
+// webhookKind returns the kind of the webhook of an entity kind, which is
+// a system webhook for forge instances.
+func (f *forge) webhookKind(kind garm.EntityKind) Kind {
+	if kind == garm.ForgeInstance {
+		return f.kind("system webhook")
+	}
+	return f.kind("webhook")
+}
+
+// endpointName returns the name of an endpoint the way garm spells it,
+// which is how garm requires it to create a forge instance.
+func (r *Reconciler) endpointName(ctx context.Context, f *forge, name string) (string, error) {
+	endpoints, err := r.client.ListEndpoints(ctx, f.typ)
+	if err != nil {
+		return "", fmt.Errorf("listing %s: %w", f.kind("endpoints"), err)
+	}
+	for _, endpoint := range endpoints {
+		if strings.EqualFold(endpoint.Name, name) {
+			return endpoint.Name, nil
+		}
+	}
+	return name, nil
 }
 
 // declaredEntities returns the entities of a kind that are declared for the
@@ -82,6 +132,8 @@ func (f *forge) declaredEntities(kind garm.EntityKind) map[string]config.Entity 
 		return f.cfg.Organizations
 	case garm.Enterprise:
 		return f.cfg.Enterprises
+	case garm.ForgeInstance:
+		return f.cfg.ForgeInstances
 	}
 	panic("unknown entity kind " + string(kind))
 }
@@ -101,6 +153,7 @@ func (r *Reconciler) forgeEntities(ctx context.Context, f *forge, kind garm.Enti
 // isEntity reports whether have is the entity declared as name. An entity
 // is identified by its name and the endpoint it lives on, which is the
 // endpoint of its credentials. Garm compares both without regard to case.
+// A forge instance is named after its endpoint.
 func (f *forge) isEntity(have garm.Entity, name string, want config.Entity) bool {
 	endpoint := f.cfg.Credentials[want.CredentialsName].Endpoint
 	return strings.EqualFold(name, have.FullName()) && strings.EqualFold(endpoint, have.Endpoint.Name)
@@ -117,7 +170,7 @@ func (f *forge) declaration(kind garm.EntityKind, have garm.Entity) (config.Enti
 }
 
 func (r *Reconciler) ensureEntities(ctx context.Context, f *forge) error {
-	for _, kind := range f.entityKinds() {
+	for _, kind := range r.entityKinds(f) {
 		existing, err := r.forgeEntities(ctx, f, kind)
 		if err != nil {
 			return err
@@ -162,8 +215,11 @@ func (r *Reconciler) createEntity(ctx context.Context, f *forge, kind garm.Entit
 		ForgeType:        f.typ,
 		AgentMode:        want.AgentMode,
 	}
-	if kind == garm.Repository {
+	switch kind {
+	case garm.Repository:
 		create.Owner, create.Name, _ = strings.Cut(name, "/")
+	case garm.ForgeInstance:
+		create.Name = ""
 	}
 	// Garm requires a secret, even if no webhook is going to use it.
 	if create.WebhookSecret == "" {
@@ -172,6 +228,12 @@ func (r *Reconciler) createEntity(ctx context.Context, f *forge, kind garm.Entit
 
 	var id string
 	err := r.apply(Change{Action: Create, Kind: f.entityKind(kind), Name: name}, func() error {
+		if kind == garm.ForgeInstance {
+			var err error
+			if create.EndpointName, err = r.endpointName(ctx, f, name); err != nil {
+				return err
+			}
+		}
 		entity, err := r.client.CreateEntity(ctx, kind, create)
 		id = entity.ID
 		return err
@@ -210,7 +272,7 @@ func (r *Reconciler) updateEntity(ctx context.Context, f *forge, kind garm.Entit
 }
 
 func (r *Reconciler) pruneEntities(ctx context.Context, f *forge) error {
-	for _, kind := range f.entityKinds() {
+	for _, kind := range r.entityKinds(f) {
 		existing, err := r.forgeEntities(ctx, f, kind)
 		if err != nil {
 			return err
@@ -256,17 +318,17 @@ func (r *Reconciler) ensureWebhook(ctx context.Context, f *forge, kind garm.Enti
 			// credentials of this entity, so none of its own is there.
 			return nil
 		default:
-			return fmt.Errorf("reading the %s of %s: %w", f.kind("webhook"), name, err)
+			return fmt.Errorf("reading the %s of %s: %w", f.webhookKind(kind), name, err)
 		}
 	}
 
 	switch {
 	case want.InstallWebhook && !installed:
-		return r.apply(Change{Action: Create, Kind: f.kind("webhook"), Name: name}, func() error {
+		return r.apply(Change{Action: Create, Kind: f.webhookKind(kind), Name: name}, func() error {
 			return r.installWebhook(ctx, kind, entityID)
 		})
 	case !want.InstallWebhook && own:
-		return r.apply(Change{Action: Delete, Kind: f.kind("webhook"), Name: name}, func() error {
+		return r.apply(Change{Action: Delete, Kind: f.webhookKind(kind), Name: name}, func() error {
 			return r.client.UninstallWebhook(ctx, kind, entityID)
 		})
 	}
@@ -300,7 +362,7 @@ func isManualWebhook(hook params.HookInfo, webhookURL string) bool {
 // installs them again where they are declared.
 func (r *Reconciler) releaseWebhooks(ctx context.Context, webhookURL string) error {
 	for _, f := range r.forges {
-		for _, kind := range f.entityKinds() {
+		for _, kind := range r.entityKinds(f) {
 			entities, err := r.forgeEntities(ctx, f, kind)
 			if err != nil {
 				return err
@@ -311,11 +373,11 @@ func (r *Reconciler) releaseWebhooks(ctx context.Context, webhookURL string) err
 				case errors.Is(err, garm.ErrNoWebhooks), garm.IsNotFound(err), garm.IsBadRequest(err):
 					continue
 				case err != nil:
-					return fmt.Errorf("reading the %s of %s: %w", f.kind("webhook"), entity.FullName(), err)
+					return fmt.Errorf("reading the %s of %s: %w", f.webhookKind(kind), entity.FullName(), err)
 				case isManualWebhook(hook, webhookURL):
 					continue
 				}
-				err = r.apply(Change{Action: Delete, Kind: f.kind("webhook"), Name: entity.FullName()}, func() error {
+				err = r.apply(Change{Action: Delete, Kind: f.webhookKind(kind), Name: entity.FullName()}, func() error {
 					return r.client.UninstallWebhook(ctx, kind, entity.ID)
 				})
 				if err != nil {

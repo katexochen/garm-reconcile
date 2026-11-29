@@ -243,7 +243,7 @@ func TestPruneScaleSets(t *testing.T) {
 		"delete github scale set my-org/coco-set",
 		"delete github organization my-org",
 	})
-	assertEqual(t, "progress", progress, []string{"waiting for the runners of my-org/coco-set"})
+	assertEqual(t, "progress", progress, []string{"waiting for the runners of github scale set my-org/coco-set"})
 	srv.State(func(st *garmtest.State) {
 		assertEqual(t, "scale sets", len(st.ScaleSets), 0)
 		assertEqual(t, "organizations", len(st.Entities[garm.Organization]), 0)

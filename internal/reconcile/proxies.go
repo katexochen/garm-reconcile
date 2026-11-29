@@ -131,9 +131,7 @@ func (r *Reconciler) updateProxy(ctx context.Context, name string, want config.P
 
 // pruneProxies deletes the proxies that are not declared. It runs after the
 // pools and scale sets that are not declared are gone, as garm does not
-// delete a proxy that is in use. A proxy that a pool of a forge instance
-// uses is kept: these pools are not managed, so the proxy could never be
-// deleted.
+// delete a proxy that is in use.
 func (r *Reconciler) pruneProxies(ctx context.Context) error {
 	if !r.managesProxies() {
 		return nil
@@ -142,20 +140,8 @@ func (r *Reconciler) pruneProxies(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listing proxies: %w", err)
 	}
-	stale := slices.DeleteFunc(existing, func(have params.Proxy) bool { return declares(r.cfg.Proxies, have.Name) })
-	if len(stale) == 0 {
-		return nil
-	}
-	pools, err := r.client.ListPools(ctx)
-	if err != nil {
-		return fmt.Errorf("listing pools: %w", err)
-	}
-	for _, have := range stale {
-		inUse := slices.ContainsFunc(pools, func(pool params.Pool) bool {
-			return pool.ProxyID == have.ID && !isManagedPool(pool)
-		})
-		if inUse {
-			r.opts.Notice(fmt.Sprintf("keeping proxy %s, which is not declared but used by a pool that garm-reconcile does not manage", have.Name))
+	for _, have := range existing {
+		if declares(r.cfg.Proxies, have.Name) {
 			continue
 		}
 		err := r.apply(Change{Action: Delete, Kind: KindProxy, Name: have.Name}, func() error {
@@ -166,12 +152,6 @@ func (r *Reconciler) pruneProxies(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// isManagedPool reports whether a pool belongs to an entity of a kind that
-// is reconciled, which the forge instances of garm v0.2.2 are not.
-func isManagedPool(pool params.Pool) bool {
-	return pool.RepoID != "" || pool.OrgID != "" || pool.EnterpriseID != ""
 }
 
 // proxyID returns the ID garm takes for the proxy a pool or scale set

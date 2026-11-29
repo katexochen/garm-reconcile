@@ -124,7 +124,7 @@ func TestPruneWaitsForBusyRunners(t *testing.T) {
 
 	changes := run{srv: srv, cfg: cfg, progress: onProgress}.prune(t)
 	assertEqual(t, "changes", changes, []string{"delete github pool my-org/old"})
-	assertEqual(t, "progress", progress, []string{"waiting for the runners of my-org/old"})
+	assertEqual(t, "progress", progress, []string{"waiting for the runners of github pool my-org/old"})
 	// The first mutation sends the secret of the credentials again.
 	assertEqual(t, "mutations", takeMutations(srv)[1:], []string{
 		"PUT /api/v1/pools/" + poolID,
@@ -172,7 +172,7 @@ func TestPruneDisablesAllPoolsBeforeWaiting(t *testing.T) {
 	}
 	changes := run{srv: srv, cfg: cfg, progress: onProgress}.prune(t)
 	assertEqual(t, "changes", changes, []string{"delete github pool owner/repo/other", "delete github pool my-org/coco"})
-	assertEqual(t, "first progress", progress[0], "waiting for the runners of owner/repo/other, my-org/coco")
+	assertEqual(t, "first progress", progress[0], "waiting for the runners of github pool owner/repo/other, github pool my-org/coco")
 	srv.State(func(st *garmtest.State) {
 		assertEqual(t, "pools", len(st.Pools), 0)
 	})
@@ -194,7 +194,7 @@ func TestPruneStopsWaitingWhenCanceled(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	err := rec.Prune(ctx)
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "waiting for the runners of my-org/coco") {
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "waiting for the runners of github pool my-org/coco") {
 		t.Errorf("Prune() = %v, want it to give up waiting for my-org/coco", err)
 	}
 	srv.State(func(st *garmtest.State) {

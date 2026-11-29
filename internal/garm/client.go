@@ -243,14 +243,6 @@ func (c *Client) UninstallWebhook(ctx context.Context, kind EntityKind, entityID
 	return webhookError(c.do(ctx, http.MethodDelete, nil, nil, kind.collection(), entityID, "webhook"))
 }
 
-// ListPools lists the pools of all entities, including those of forge
-// instances. Like the pools ListEntityPools returns, they are incomplete.
-func (c *Client) ListPools(ctx context.Context) ([]params.Pool, error) {
-	var pools []params.Pool
-	err := c.do(ctx, http.MethodGet, nil, &pools, "pools")
-	return pools, err
-}
-
 // ListEntityPools lists the pools of an entity. Listed pools are incomplete,
 // garm leaves out their extra specs for one. GetPool returns a complete
 // pool.

@@ -2,10 +2,10 @@
 
 Declarative configuration for [garm](https://github.com/cloudbase/garm).
 
-garm keeps credentials, repositories, organizations and runner pools in its
-database and is configured through its API. garm-reconcile reads the desired
-state from a file and makes the necessary API calls until the controller
-matches it.
+garm keeps credentials, repositories, organizations, forge instances and
+runner pools in its database and is configured through its API.
+garm-reconcile reads the desired state from a file and makes the necessary API
+calls until the controller matches it.
 
 ## Usage
 
@@ -130,16 +130,32 @@ gitea:
   repositories:
     owner/name:
       credentials_name: cred1
+  forge_instances: # optional, requires garm v0.2.2
+    local:
+      credentials_name: cred1
+      install_webhook: true
+      pools:
+        global:
+          provider_name: incus
+          image: ubuntu:24.04
+          flavor: default
+          os_type: linux
+          os_arch: amd64
+          tags: [self-hosted, global]
+          max_runners: 4
+          enabled: true
 ```
 
-Repositories, organizations and enterprises are the levels at which runners
-can be registered. They can be mixed freely: the runners of a repository only
-take jobs of that repository, those of an organization take jobs of all its
-repositories.
+Repositories, organizations, enterprises and forge instances are the levels at
+which runners can be registered. They can be mixed freely: the runners of a
+repository only take jobs of that repository, those of an organization take
+jobs of all its repositories, and those of a forge instance the jobs of all
+repositories of a Gitea instance.
 
-`github` and `gitea` take the same sections. Gitea has no apps, enterprises and
-scale sets. Endpoints and templates cannot have the same name on both forges,
-as garm keeps each of them in one namespace.
+`github` and `gitea` take the same sections, except for `forge_instances`,
+which only Gitea has. Gitea has no apps, enterprises and scale sets. Endpoints
+and templates cannot have the same name on both forges, as garm keeps each of
+them in one namespace.
 
 Entities take `credentials_name`, `webhook_secret`, `pool_balancer_type`,
 `agent_mode`, `install_webhook`, `pools` and `scale_sets`. A webhook secret is
@@ -173,9 +189,10 @@ garm with. Without it, a bundle that garm has is removed.
 ### Webhooks
 
 With `install_webhook`, garm installs its webhook in the repository or
-organization, and without it, garm's webhook is removed from there. Both
-require `enable_webhook_management` in the configuration of garm. Without that
-setting, `install_webhook` is an error and existing webhooks are left alone.
+organization, or as a system webhook of a forge instance, and without it,
+garm's webhook is removed from there. Both require `enable_webhook_management`
+in the configuration of garm. Without that setting, `install_webhook` is an
+error and existing webhooks are left alone.
 garm has no webhooks for enterprises.
 
 A webhook that was added by hand for the `webhook_url` of the controller
@@ -218,6 +235,13 @@ the rate limit of GitHub credentials, at most 50, for removing runners: below
 that, it stops creating them until the limit resets. Nothing is reserved
 unless both are set, which garm does not point out. Both require garm v0.2.2
 and are not available for Gitea, which reports no rate limit.
+
+### Forge instances
+
+A forge instance is declared under the name of its endpoint, as garm allows
+one per endpoint. Its credentials have to be for that endpoint, with the token
+of an administrator of Gitea that has the scope `write:admin`. Forge instances
+require garm v0.2.2.
 
 ### Pools
 
@@ -282,10 +306,6 @@ another proxy or none marks its runners as outdated, which
 `garm-cli scaleset runner rotate --outdated` replace. A change to the settings
 of a proxy does not, and neither does another template.
 
-`-prune` keeps a proxy that is not declared while a pool of a forge instance
-uses it, as garm-reconcile does not manage those pools. `plan` and `apply`
-say so on stderr.
-
 ### Secrets
 
 Any string can be replaced with `{ _secret: <path> }`, and is then read from
@@ -322,8 +342,9 @@ A pool or scale set that has runners cannot be deleted. garm-reconcile disables
 it, removes its idle runners and waits for the remaining ones to finish their
 jobs. It does not remove a runner that executes a job. On Gitea this depends on
 garm knowing that the runner is busy, which it learns from the webhook of the
-repository or organization (see [Webhooks](#webhooks)): without it, garm takes
-a busy runner for idle, and Gitea does not refuse to delete it. GitHub does.
+repository, organization or forge instance (see [Webhooks](#webhooks)):
+without it, garm takes a busy runner for idle, and Gitea does not refuse to
+delete it. GitHub does.
 
 `-drain-timeout` limits how long the second phase may take. When it expires,
 `apply` fails and the pools and scale sets stay disabled until the next run
@@ -370,9 +391,9 @@ exported as they are. `export` lists on stderr what `validate` would reject,
 placeholders included, so that it can be changed in garm or in the file.
 
 Pools are identified by their runner prefix, so `export` fails when a
-repository, organization or enterprise has two pools with the same one, which
-is the case for pools that were created without a prefix. Give them distinct
-prefixes first, with `garm-cli pool update --runner-prefix`.
+repository, organization, enterprise or forge instance has two pools with the
+same one, which is the case for pools that were created without a prefix. Give
+them distinct prefixes first, with `garm-cli pool update --runner-prefix`.
 
 ## Compatibility
 
@@ -387,7 +408,9 @@ the controller:
   accepts the settings of the latest release.
 - A build of garm that does not report a release is treated like the oldest
   supported one. What only the latest release has cannot be declared for it
-  and is left as it is.
+  and is left as it is. If such a build has forge instances, declare the Gitea
+  credentials and templates they use, which `export` writes: garm refuses to
+  delete them.
 
 Unlike the other settings of the latest release, `os_arch` cannot be left out.
 A pool or scale set with one of the architectures of v0.2.2 can therefore not
@@ -404,8 +427,8 @@ setting, it is reset to garm's default wherever it is not declared, so run
 them are settings of the [controller](#controller), like
 `garm_agent_releases_url` and `enable_agent_tools_sync`, of
 [endpoints](#endpoints), like `use_internal_tools_metadata`, including the
-`github.com` endpoint that garm ships, of GitHub [credentials](#credentials)
-and [proxies](#proxies). Of these:
+`github.com` endpoint that garm ships, of GitHub [credentials](#credentials),
+[proxies](#proxies) and [forge instances](#forge-instances). Of these:
 
 - Removing the CA bundle of the controller keeps new runners from trusting
   garm, as every runner is handed the bundle when it is set up.
@@ -418,6 +441,8 @@ and [proxies](#proxies). Of these:
   unless it declares one, and `-prune` deletes the proxies that are not
   declared. Run `export` before the first `apply` to see what a controller has
   of them, and declare what is to stay.
+- On garm v0.2.2, `-prune` deletes the forge instances that are not declared,
+  along with their pools and runners.
 
 A [template](#templates) whose data does not parse is an error of `validate`,
 `plan` and `apply`, also where garm v0.2.1 would take it.

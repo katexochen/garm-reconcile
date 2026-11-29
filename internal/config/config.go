@@ -144,6 +144,9 @@ type Forge struct {
 	Repositories  map[string]Entity `json:"repositories,omitempty"`
 	Organizations map[string]Entity `json:"organizations,omitempty"`
 	Enterprises   map[string]Entity `json:"enterprises,omitempty"`
+	// ForgeInstances are whole instances of the forge, keyed by the name
+	// of their endpoint. Only Gitea has them, since garm v0.2.2.
+	ForgeInstances map[string]Entity `json:"forge_instances,omitempty"`
 }
 
 // Endpoint is an instance of a forge.
@@ -199,8 +202,8 @@ type Template struct {
 	Data        string              `json:"data"`
 }
 
-// Entity is a repository, organization or enterprise that garm provides
-// runners for.
+// Entity is a repository, organization, enterprise or forge instance that
+// garm provides runners for.
 type Entity struct {
 	CredentialsName string `json:"credentials_name"`
 	// WebhookSecret is generated when the entity is created without one.

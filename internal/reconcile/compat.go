@@ -121,7 +121,10 @@ func requirements(cfg *config.Config) []requirement {
 			require(releaseV022, "github.credentials.%s.reserve_usage_percentage", name)
 		}
 	}
-	eachDeclaredEntity(cfg, func(path string, entity config.Entity) {
+	eachDeclaredEntity(cfg, func(path string, kind garm.EntityKind, entity config.Entity) {
+		if kind == garm.ForgeInstance {
+			require(releaseV022, "%s", path)
+		}
 		for _, prefix := range sortedKeys(entity.Pools) {
 			if arch := entity.Pools[prefix].OSArch; config.OSArchSinceV022(arch) {
 				require(releaseV022, "%s.pools.%s.os_arch %s", path, prefix, arch)

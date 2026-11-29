@@ -119,9 +119,6 @@ type Options struct {
 	// Progress is called with what Prune is waiting for, whenever that
 	// changes.
 	Progress func(string)
-	// Notice is called with what Prune keeps although it is not declared,
-	// which is not a change.
-	Notice func(string)
 	// PollInterval is the time between checks on the runners of a pool
 	// that is being removed. It defaults to 5 seconds.
 	PollInterval time.Duration
@@ -158,9 +155,6 @@ func New(client *garm.Client, cfg *config.Config, opts Options) *Reconciler {
 	}
 	if opts.Progress == nil {
 		opts.Progress = func(string) {}
-	}
-	if opts.Notice == nil {
-		opts.Notice = func(string) {}
 	}
 	if opts.PollInterval == 0 {
 		opts.PollInterval = 5 * time.Second

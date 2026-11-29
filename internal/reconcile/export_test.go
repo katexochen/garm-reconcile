@@ -114,6 +114,16 @@ func TestExportedStateChangesNothing(t *testing.T) {
 	giteaPool := everything.Gitea.Repositories["owner/repo"].Pools["coco"]
 	giteaPool.Proxy = "unused"
 	everything.Gitea.Repositories["owner/repo"].Pools["coco"] = giteaPool
+	instancePool := pool()
+	instancePool.Template = "nixos"
+	instancePool.Proxy = "egress"
+	everything.Gitea.ForgeInstances = map[string]config.Entity{"local": {
+		CredentialsName:  "main",
+		InstallWebhook:   true,
+		PoolBalancerType: params.PoolBalancerTypePack,
+		AgentMode:        true,
+		Pools:            map[string]config.Pool{"global": instancePool},
+	}}
 	everything.Controller.MinimumJobAgeBackoff = new(uint)
 	everything.Controller.GARMAgentVersion = "v0.1.1"
 	everything.Controller.AllowInsecureGARMAgent = true
@@ -164,6 +174,13 @@ func TestExportedStateChangesNothing(t *testing.T) {
 			assertEqual(t, "reserved percentage", exported.GitHub.Credentials["main"].ReserveUsagePercentage, cfg.GitHub.Credentials["main"].ReserveUsagePercentage)
 			assertEqual(t, "gitea endpoints", exported.Gitea.Endpoints, cfg.Gitea.Endpoints)
 			assertEqual(t, "gitea repositories", len(exported.Gitea.Repositories), len(cfg.Gitea.Repositories))
+			for name, instance := range cfg.Gitea.ForgeInstances {
+				got := exported.Gitea.ForgeInstances[name]
+				assertEqual(t, "pools of forge instance "+name, len(got.Pools), len(instance.Pools))
+				got.Pools, instance.Pools = nil, nil
+				assertEqual(t, "forge instance "+name, got, instance)
+			}
+			assertEqual(t, "gitea forge instances", len(exported.Gitea.ForgeInstances), len(cfg.Gitea.ForgeInstances))
 			assertEqual(t, "webhook", exported.GitHub.Organizations["my-org"].InstallWebhook, cfg.GitHub.Organizations["my-org"].InstallWebhook)
 		})
 	}

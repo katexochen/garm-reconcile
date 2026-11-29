@@ -121,7 +121,8 @@ let
     pools.first = pool;
   };
 
-  # Only GARM v0.2.2 has the agent settings of the controller and proxies.
+  # Only GARM v0.2.2 has the agent settings of the controller, proxies and
+  # forge instances.
   isV022 = lib.versionAtLeast garm.version "0.2.2";
 
   agentSettings = lib.optionalAttrs isV022 {
@@ -205,6 +206,20 @@ let
     };
   };
 
+  adopted =
+    withGitea (
+      renamed
+      // {
+        repositories."test/test" = renamed.repositories."test/test" // {
+          pools = {
+            second = movedPool;
+            adopted = pool // lib.optionalAttrs isV022 { proxy = "egress"; };
+          };
+        };
+      }
+    )
+    // lib.optionalAttrs isV022 { proxies.egress = proxy; };
+
   states = lib.mapAttrs (name: pkgs.writers.writeJSON "${name}.json") {
     initial = base;
     # Settings that garm applies to a pool in place.
@@ -244,19 +259,20 @@ let
         };
       }
     );
-    adopted =
-      withGitea (
-        renamed
-        // {
-          repositories."test/test" = renamed.repositories."test/test" // {
-            pools = {
-              second = movedPool;
-              adopted = pool // lib.optionalAttrs isV022 { proxy = "egress"; };
-            };
+    inherit adopted;
+    # A pool for all repositories of Gitea, whose jobs ask for it by its
+    # own label. Only applied where GARM has forge instances.
+    instance = adopted // {
+      gitea = adopted.gitea // {
+        forge_instances.local = {
+          credentials_name = "renamed";
+          install_webhook = true;
+          pools.instance = pool // {
+            tags = [ "nixos-instance" ];
           };
-        }
-      )
-      // lib.optionalAttrs isV022 { proxies.egress = proxy; };
+        };
+      };
+    };
     # Nothing but the controller itself.
     empty = removeAttrs base [ "gitea" ];
   };
@@ -419,14 +435,14 @@ in
     states = json.loads('${builtins.toJSON states}')
 
     # A workflow that runs once, when it is pushed.
-    def workflow(name, command):
+    def workflow(name, command, label):
         return base64.b64encode(f"""
     on:
       push:
         paths: [.gitea/workflows/{name}.yaml]
     jobs:
       test:
-        runs-on: nixos-test
+        runs-on: {label}
         steps:
           - run: {command}
     """.encode()).decode()
@@ -448,9 +464,10 @@ in
 
     machine.wait_for_unit("gitea.service")
     machine.wait_for_open_port(3000)
+    # Forge instances need the token of an administrator.
     machine.succeed(
         "su -l gitea -c 'GITEA_WORK_DIR=/var/lib/gitea gitea admin user create"
-        " --username test --password totallysafe --email test@localhost'"
+        " --admin --username test --password totallysafe --email test@localhost'"
     )
     new_token("first")
     gitea_api("POST", "user/repos", {"name": "test", "auto_init": True})
@@ -483,9 +500,9 @@ in
     def instances():
         return machine.succeed("incus list -c n --format csv").split()
 
-    def push(name, command):
+    def push(name, command, label):
         gitea_api("POST", f"repos/test/test/contents/.gitea/workflows/{name}.yaml", {
-            "content": workflow(name, command),
+            "content": workflow(name, command, label),
             "message": f"add {name}",
         })
 
@@ -517,13 +534,13 @@ in
         assert "failed" not in status.values(), f"a runner of {prefix} failed"
         return [name for name in status if status[name] == "idle"]
 
-    def start_job(name, prefix, command):
+    def start_job(name, prefix, command, label="nixos-test"):
         wait_until(f"waiting for a runner of {prefix}", lambda: unused_runner(prefix))
         used.update(unused_runner(prefix))
-        push(name, command)
+        push(name, command, label)
 
-    def run_job(name, prefix):
-        start_job(name, prefix, "echo it works")
+    def run_job(name, prefix, label="nixos-test"):
+        start_job(name, prefix, "echo it works", label)
         wait_until(f"waiting for the job {name}", lambda: job_status(name) == ["success"])
 
     with subtest("a new controller is set up as declared"):
@@ -639,7 +656,7 @@ in
         # The job outlasts the time garm-reconcile may wait for it. The
         # pool stays disabled, for another run to delete it.
         output = machine.fail(f"garm-reconcile apply -prune -drain-timeout 5s {states['replaced']} 2>&1")
-        assert "waiting for the runners of test/test/first: context deadline exceeded" in output, output
+        assert "waiting for the runners of gitea pool test/test/first: context deadline exceeded" in output, output
         expect("pools", sorted(pools()), ["first", "second"])
         expect("old pool enabled", pools()["first"].get("enabled", False), False)
         expect("runners of the old pool", [r["name"] for r in runners("first")], busy)
@@ -655,7 +672,7 @@ in
         wait_until(
             "waiting for the status of the service",
             lambda: machine.succeed("systemctl show -p StatusText --value reconcile").strip()
-            == "waiting for the runners of test/test/first",
+            == "waiting for the runners of gitea pool test/test/first",
         )
         expect("state of the service", machine.succeed("systemctl show -p SubState --value reconcile").strip(), "running")
         expect("job", job_status("slow"), ["running"])
@@ -693,7 +710,7 @@ in
             "delete gitea pool test/test/second",
         ])
         output = machine.fail(f"garm-reconcile apply -prune -drain-timeout 5s {states['moved']} 2>&1")
-        assert "waiting for the runners of test/test/second: context deadline exceeded" in output, output
+        assert "waiting for the runners of gitea pool test/test/second: context deadline exceeded" in output, output
         wait_until("waiting for the idle runner to be removed", lambda: pool_runners(old_pool) == busy)
         expect("job", job_status("held"), ["running"])
 
@@ -746,6 +763,21 @@ in
             for variable, setting in [("HTTP_PROXY", "http_proxy"), ("HTTPS_PROXY", "https_proxy"), ("NO_PROXY", "no_proxy")]:
                 assert f'Environment="{variable}={proxy[setting]}"' in unit, f"unit of the runner lacks {variable}: {unit}"
 
+    if is_v022:
+        with subtest("a forge instance runs the jobs of all repositories"):
+            expect("apply", reconcile("apply", "instance", "-prune"), [
+                "create gitea forge instance local",
+                "create gitea system webhook local",
+                "create gitea forge instance pool local/instance",
+            ])
+            expect("plan after apply", reconcile("plan", "instance", "-prune"), ["garm matches the desired state"])
+            # GARM installs a system webhook, which reaches it with the
+            # jobs of every repository.
+            hooks = [h["config"]["url"] for h in gitea_api("GET", "admin/hooks")]
+            assert len(hooks) == 1 and hooks[0].startswith("${garmURL}/webhooks/"), f"unexpected system webhooks: {hooks}"
+            # Only the runner of the forge instance has the label.
+            run_job("on-instance", "instance", "nixos-instance")
+
     with subtest("the exported state matches the controller"):
         exported = machine.succeed(
             "garm-reconcile export -username admin"
@@ -781,12 +813,15 @@ in
 
     with subtest("everything is removed"):
         changes = reconcile("apply", "empty", "-prune")
-        expect("deleted pools", sorted(changes[:2]), [
+        deleted = 3 if is_v022 else 2
+        expect("deleted pools", sorted(changes[:deleted]), [
+            *(["delete gitea forge instance pool local/instance"] if is_v022 else []),
             "delete gitea pool test/test/adopted",
             "delete gitea pool test/test/second",
         ])
-        expect("apply", changes[2:], [
+        expect("apply", changes[deleted:], [
             "delete gitea repository test/test",
+            *(["delete gitea forge instance local"] if is_v022 else []),
             "delete gitea template nixos",
             "delete gitea credentials renamed",
             "delete gitea endpoint local",
@@ -797,5 +832,7 @@ in
         expect("repositories", garm("repository list"), [])
         expect("credentials", garm("gitea credentials list"), [])
         expect("endpoints", garm("gitea endpoint list"), [])
+        # GARM removes its system webhook along with the forge instance.
+        expect("system webhooks", gitea_api("GET", "admin/hooks"), [])
   '';
 }
