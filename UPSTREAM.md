@@ -122,6 +122,9 @@ upstream. Where a change lands, the workaround named with it can go.
   jobs is limited by `jwt_auth.time_to_live` because of it. Since v0.2.2,
   `garm admin password-reset` sets the password of the admin user in the
   database, without the API.
+- **The API does not tell who is logged in.** `export` cannot fill in the
+  email of the admin user, and with a token of `garm-cli` not the username
+  either.
 
 ## garm-cli
 
