@@ -18,12 +18,14 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudbase/garm/params"
 
 	"github.com/katexochen/garm-reconcile/internal/config"
 	"github.com/katexochen/garm-reconcile/internal/garm"
 	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
+	"github.com/katexochen/garm-reconcile/internal/reconcile"
 )
 
 func withWebhook() *config.Config {
@@ -163,5 +165,59 @@ func TestWebhookReadIsRetried(t *testing.T) {
 	err := rec.Ensure(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "reading the github webhook of owner/repo: garm: Server error") {
 		t.Errorf("Ensure() = %v, want it to give up reading the webhook", err)
+	}
+}
+
+func TestWebhookInstallThatGarmMisreports(t *testing.T) {
+	cfg := withWebhook()
+	srv := garmtest.NewServer(t)
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks, st.MisreportedWebhookInstalls = true, true })
+
+	run{srv: srv, cfg: cfg}.ensure(t)
+	srv.State(func(st *garmtest.State) {
+		if st.Entities[garm.Organization][0].Webhook == nil {
+			t.Error("the organization has no webhook")
+		}
+	})
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+}
+
+// The forge is out of reach for the install and for the read after it.
+func TestWebhookInstallFailsAndWebhookCannotBeRead(t *testing.T) {
+	srv := garmtest.NewServer(t)
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks, st.FailingWebhookInstalls = true, true })
+	client, err := garm.NewClient(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := reconcile.New(client, withWebhook(), reconcile.Options{
+		RetryInterval: time.Millisecond,
+		Report: func(change reconcile.Change) {
+			// The webhook was read before the change is reported.
+			if change.String() == "create github webhook my-org" {
+				srv.State(func(st *garmtest.State) { st.FailingWebhookReads = 100 })
+			}
+		},
+	})
+
+	err = rec.Ensure(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "create github webhook my-org: garm: Server error") {
+		t.Errorf("Ensure() = %v, want it to report that the webhook was not installed", err)
+	}
+	srv.State(func(st *garmtest.State) {
+		if st.FailingWebhookReads > 98 {
+			t.Error("reading the webhook after the failed install was not retried")
+		}
+	})
+}
+
+func TestWebhookInstallFails(t *testing.T) {
+	srv := garmtest.NewServer(t)
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks, st.FailingWebhookInstalls = true, true })
+
+	rec, _ := run{srv: srv, cfg: withWebhook()}.reconciler(t)
+	err := rec.Ensure(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "create github webhook my-org: garm: Server error") {
+		t.Errorf("Ensure() = %v, want it to report that the webhook was not installed", err)
 	}
 }

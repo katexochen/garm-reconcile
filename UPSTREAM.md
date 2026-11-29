@@ -47,6 +47,12 @@ upstream. Where a change lands, the workaround named with it can go.
   finds the webhooks it installed: it cannot remove them, and refuses to
   install new ones next to them. Workaround for the URL: `releaseWebhooks`
   removes them before the change.
+- **Installing a webhook in Gitea reports a failure.** Since v0.2.2,
+  `createGiteaEntityHook` in `util/github/gitea.go` passes no response to
+  `parseError`, which then returns "unknown error" for a request that
+  succeeded. The webhook is installed and the API answers with HTTP 500.
+  Fixed on garm's main branch, not released yet. Workaround:
+  `installWebhook` checks whether the webhook is there.
 - **Updating credentials always notifies.** `UpdateGithubCredentials` rewrites
   the payload and notifies watchers even if the token is the same. Entities
   compare the webhook secret first, credentials could do the same.

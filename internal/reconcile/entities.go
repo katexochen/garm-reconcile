@@ -228,12 +228,26 @@ func (r *Reconciler) ensureWebhook(ctx context.Context, f *forge, kind garm.Enti
 	switch {
 	case want.InstallWebhook && !installed:
 		return r.apply(Change{Action: Create, Kind: f.kind("webhook"), Name: name}, func() error {
-			return r.client.InstallWebhook(ctx, kind, entityID, params.InstallWebhookParams{})
+			return r.installWebhook(ctx, kind, entityID)
 		})
 	case !want.InstallWebhook && own:
 		return r.apply(Change{Action: Delete, Kind: f.kind("webhook"), Name: name}, func() error {
 			return r.client.UninstallWebhook(ctx, kind, entityID)
 		})
+	}
+	return nil
+}
+
+// installWebhook installs the webhook of an entity. Garm v0.2.2 reports a
+// server error after it installed a webhook in Gitea, so the request only
+// failed if the webhook is not there afterwards.
+func (r *Reconciler) installWebhook(ctx context.Context, kind garm.EntityKind, entityID string) error {
+	err := r.client.InstallWebhook(ctx, kind, entityID, params.InstallWebhookParams{})
+	if !garm.IsServerError(err) {
+		return err
+	}
+	if _, readErr := r.getWebhook(ctx, kind, entityID); readErr != nil {
+		return err
 	}
 	return nil
 }

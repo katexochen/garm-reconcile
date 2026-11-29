@@ -58,6 +58,13 @@ type State struct {
 	// FailingWebhookReads is the number of requests for a webhook that
 	// fail next, like when garm cannot reach the forge.
 	FailingWebhookReads int
+	// FailingWebhookInstalls makes requests to install a webhook fail
+	// with a server error.
+	FailingWebhookInstalls bool
+	// MisreportedWebhookInstalls makes the controller answer requests to
+	// install a webhook with a server error after installing it, which
+	// is what garm v0.2.2 does on Gitea.
+	MisreportedWebhookInstalls bool
 	// UnreadableWebhooks makes the forge refuse garm access to webhooks,
 	// like it does for a token without the permission.
 	UnreadableWebhooks bool
@@ -1219,9 +1226,16 @@ func (s *Server) webhooks(kind garm.EntityKind) http.Handler {
 			if entity.Webhook != nil {
 				return nil, conflict("a webhook containing the controller ID or hostname of this controller is already installed")
 			}
+			serverError := &apiError{http.StatusInternalServerError, "Server error", ""}
+			if st.FailingWebhookInstalls {
+				return nil, serverError
+			}
 			entity.Webhook = &params.HookInfo{
 				ID: int64(st.newID()), URL: st.webhookURL(), Active: true,
 				Events: []string{"workflow_job"}, InsecureSSL: install.InsecureSSL,
+			}
+			if st.MisreportedWebhookInstalls {
+				return nil, serverError
 			}
 		case http.MethodDelete:
 			switch {
