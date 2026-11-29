@@ -209,6 +209,44 @@ create github pool my-org/coco
 	})
 }
 
+// withToolsMetadataURL is the desired state with a setting that garm has
+// since v0.2.2.
+var withToolsMetadataURL = strings.Replace(desiredState, "github:\n", `github:
+  endpoints:
+    ghes:
+      api_base_url: https://ghes.example.com/api/v3
+      base_url: https://ghes.example.com
+      upload_base_url: https://ghes.example.com/api/uploads
+      tools_metadata_url: https://ghes.example.com/releases
+`, 1)
+
+func TestSettingThatGarmLacks(t *testing.T) {
+	srv := garmtest.NewServer(t)
+	srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.1" })
+	mustExecute(t, "apply", "-url", srv.URL, setup(t, desiredState))
+	srv.State(func(st *garmtest.State) { st.Mutations = nil })
+
+	// Only plan and apply know the release of garm.
+	path := setup(t, withToolsMetadataURL)
+	mustExecute(t, "validate", path)
+	const want = "github.endpoints.ghes.tools_metadata_url requires garm v0.2.2, but garm is v0.2.1"
+	for _, command := range []string{"plan", "apply"} {
+		stdout, _, err := execute(t, command, "-url", srv.URL, "-prune", path)
+		if err == nil || err.Error() != want || stdout != "" {
+			t.Errorf("%s: error = %v, output = %q, want only the error %q", command, err, stdout, want)
+		}
+	}
+	srv.State(func(st *garmtest.State) {
+		if len(st.Mutations) != 0 {
+			t.Errorf("mutations = %v, want none", st.Mutations)
+		}
+		st.Controller.Version = "v0.2.2"
+	})
+	if stdout := mustExecute(t, "apply", "-url", srv.URL, path); stdout != "create github endpoint ghes\n" {
+		t.Errorf("apply with garm v0.2.2 printed %q", stdout)
+	}
+}
+
 func TestExport(t *testing.T) {
 	srv := garmtest.NewServer(t)
 	path := setup(t, desiredState)
@@ -366,7 +404,13 @@ func TestFailuresThatRunningAgainDoesNotFix(t *testing.T) {
 		t.Errorf("exit status %d for %v, want 1", got, err)
 	}
 
+	srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.1" })
+	withSetting := setup(t, withToolsMetadataURL)
+	wantNoRetry("plan with a setting garm lacks", "plan", "-url", srv.URL, withSetting)
+	wantNoRetry("apply with a setting garm lacks", "apply", "-url", srv.URL, withSetting)
+
 	srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.0" })
+	path = setup(t, desiredState)
 	wantNoRetry("plan with a release that is not supported", "plan", "-url", srv.URL, path)
 	wantNoRetry("apply with a release that is not supported", "apply", "-url", srv.URL, path)
 	passwordFile := filepath.Join(os.Getenv("CREDENTIALS_DIRECTORY"), "admin-password")

@@ -163,8 +163,8 @@ in
         DynamicUser = true;
         Restart = "on-failure";
         RestartSec = "10s";
-        # Garm has another admin user or is of a release that is not
-        # supported, which no retry changes.
+        # Garm has another admin user or is of a release that cannot be
+        # brought to the declared state, which no retry changes.
         RestartPreventExitStatus = 3;
       };
     };

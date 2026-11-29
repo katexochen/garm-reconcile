@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/katexochen/garm-reconcile/internal/config"
 	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
 )
 
@@ -85,4 +86,90 @@ func TestReleaseThatIsNotSupportedOnNewController(t *testing.T) {
 		t.Errorf("Ensure() = %v, want it to refuse the release", err)
 	}
 	assertEqual(t, "mutations", takeMutations(srv), []string{"POST /api/v1/first-run"})
+}
+
+func withToolsMetadataURL() *config.Config {
+	cfg := desiredState()
+	cfg.GitHub.Endpoints = map[string]config.Endpoint{
+		"ghes": {
+			APIBaseURL:       "https://ghes.example.com/api/v3",
+			BaseURL:          "https://ghes.example.com",
+			UploadBaseURL:    "https://ghes.example.com/api/uploads",
+			ToolsMetadataURL: "https://ghes.example.com/releases",
+		},
+	}
+	return cfg
+}
+
+func TestSettingOfTheLatestRelease(t *testing.T) {
+	for _, version := range []string{"v0.2.2", "v0.2.2-5-gabc1234", "v0.2.3-alpha1", "v0.3.0"} {
+		srv := garmtest.NewServer(t)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		cfg := withToolsMetadataURL()
+		run{srv: srv, cfg: cfg}.ensure(t)
+		srv.State(func(st *garmtest.State) {
+			assertEqual(t, "tools metadata URL with garm "+version, st.Endpoints[1].ToolsMetadataURL, "https://ghes.example.com/releases")
+		})
+		assertEqual(t, "changes of the second run with garm "+version, run{srv: srv, cfg: cfg}.prune(t), nil)
+	}
+}
+
+func TestSettingThatTheReleaseLacks(t *testing.T) {
+	const setting = "github.endpoints.ghes.tools_metadata_url requires garm v0.2.2, but "
+	for version, wantErr := range map[string]string{
+		"v0.2.1":            setting + "garm is v0.2.1",
+		"v0.2.1-3-gabc1234": setting + "garm is v0.2.1-3-gabc1234",
+		"v0.2.2-rc1":        setting + "garm is v0.2.2-rc1",
+		"":                  setting + "the version of garm could not be determined: garm does not report a version",
+		"v0.0.0-unknown":    setting + "the version of garm could not be determined: garm was built without a version",
+		"73e23fd3":          setting + `the version of garm could not be determined: "73e23fd3" is not a version`,
+	} {
+		cfg := desiredState()
+		srv := initialized(t, cfg)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+
+		// The rest of what is declared differs from what garm has too.
+		cfg = withToolsMetadataURL()
+		cfg.Controller.WebhookURL = "http://garm/moved"
+		for _, dryRun := range []bool{true, false} {
+			rec, changes := run{srv: srv, cfg: cfg, dryRun: dryRun}.reconciler(t)
+			err := rec.Ensure(context.Background())
+			if err == nil || err.Error() != wantErr {
+				t.Errorf("Ensure() with garm %q = %v, want %s", version, err, wantErr)
+			}
+			assertEqual(t, "changes", *changes, nil)
+		}
+		assertEqual(t, "mutations", takeMutations(srv), nil)
+
+		// Without the setting, the same controller is reconciled.
+		cfg.GitHub.Endpoints = nil
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), []string{"update controller (webhook_url)"})
+	}
+}
+
+// A build of garm that is not known to be of the release that introduced a
+// setting may have it nevertheless. What was set by hand is left alone then,
+// like everything the oldest supported release does not know.
+func TestSettingOfUnknownReleaseIsLeftAlone(t *testing.T) {
+	const byHand = "https://ghes.example.com/releases"
+	for _, version := range []string{"", "v0.0.0-unknown", "73e23fd3", "v0.2.2-rc1", "v0.2.1"} {
+		cfg := withToolsMetadataURL()
+		srv := initialized(t, cfg)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		endpoint := cfg.GitHub.Endpoints["ghes"]
+		endpoint.ToolsMetadataURL = ""
+		endpoint.Description = "changed"
+		cfg.GitHub.Endpoints["ghes"] = endpoint
+
+		want := []string{"update github endpoint ghes (description)"}
+		assertEqual(t, "changes with garm "+version, run{srv: srv, cfg: cfg}.ensure(t), want)
+		srv.State(func(st *garmtest.State) {
+			assertEqual(t, "tools metadata URL with garm "+version, st.Endpoints[1].ToolsMetadataURL, byHand)
+		})
+
+		// The exported state does not declare what plan would refuse.
+		exported := exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported endpoints with garm "+version, exported.GitHub.Endpoints, cfg.GitHub.Endpoints)
+		assertEqual(t, "changes with the exported state and garm "+version, run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
+	}
 }

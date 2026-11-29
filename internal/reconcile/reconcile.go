@@ -164,8 +164,8 @@ func New(client *garm.Client, cfg *config.Config, opts Options) *Reconciler {
 
 // Ensure creates and updates resources until garm has everything that is
 // declared. It initializes the controller if needed and never deletes
-// anything. A release of garm that is not supported is refused before
-// anything but the admin user is created.
+// anything. A release of garm that is not supported or lacks a declared
+// setting is refused before anything but the admin user is created.
 func (r *Reconciler) Ensure(ctx context.Context) error {
 	if err := r.authenticate(ctx); err != nil {
 		return err
@@ -176,6 +176,9 @@ func (r *Reconciler) Ensure(ctx context.Context) error {
 		return fmt.Errorf("reading the controller settings: %w", err)
 	}
 	if r.release, err = readRelease(info.Version); err != nil {
+		return err
+	}
+	if err := r.release.checkRequirements(r.cfg); err != nil {
 		return err
 	}
 	if err := r.ensureController(ctx, info); err != nil {

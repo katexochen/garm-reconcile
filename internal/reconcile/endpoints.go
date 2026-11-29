@@ -90,12 +90,11 @@ func (r *Reconciler) updateEndpoint(ctx context.Context, f *forge, name string, 
 		update.CACertBundle = []byte(want.CACertBundle)
 		fields = append(fields, "ca_cert_bundle")
 	}
-	// Gitea endpoints have a tools metadata URL and no upload URL, with
-	// GitHub endpoints it is the other way around.
-	if tools := f.toolsMetadataURL(want); tools != have.ToolsMetadataURL {
-		update.ToolsMetadataURL = tools
+	if tools := f.toolsMetadataURL(want); r.managesToolsMetadataURL(f) && tools != have.ToolsMetadataURL {
+		update.ToolsMetadataURL = &tools
 		fields = append(fields, "tools_metadata_url")
 	}
+	// Only GitHub endpoints have an upload URL.
 	if want.UploadBaseURL != have.UploadBaseURL {
 		update.UploadBaseURL = &want.UploadBaseURL
 		fields = append(fields, "upload_base_url")
@@ -141,6 +140,14 @@ func (f *forge) declaresEndpoint(name string) bool {
 		}
 	}
 	return false
+}
+
+// managesToolsMetadataURL reports whether the tools metadata URL of the
+// endpoints of a forge is reconciled. GitHub endpoints have one since garm
+// v0.2.2. On a controller that is not known to be of that release, the URL
+// cannot be declared and is left as it is.
+func (r *Reconciler) managesToolsMetadataURL(f *forge) bool {
+	return f.typ != params.GithubEndpointType || r.release.provides(releaseV022)
 }
 
 // toolsMetadataURL returns where garm looks for the runner releases of an

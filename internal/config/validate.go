@@ -198,9 +198,6 @@ func (e Endpoint) validate(path string, github bool, p *problems) {
 	if !github && e.UploadBaseURL != "" {
 		p.addf("%s.upload_base_url: Gitea endpoints have no upload URL", path)
 	}
-	if github && e.ToolsMetadataURL != "" {
-		p.addf("%s.tools_metadata_url: only Gitea endpoints have a tools metadata URL", path)
-	}
 }
 
 func (c Credentials) validate(path string, p *problems) {

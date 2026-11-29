@@ -80,8 +80,9 @@ type Endpoint struct {
 	UploadBaseURL string `json:"upload_base_url,omitempty"`
 	// CACertBundle holds PEM encoded certificates.
 	CACertBundle string `json:"ca_cert_bundle,omitempty"`
-	// ToolsMetadataURL is where garm finds the runner releases of a Gitea
-	// endpoint. Garm has a default for it.
+	// ToolsMetadataURL is where garm finds runner releases. Garm has a
+	// default for Gitea endpoints. For GitHub endpoints, which need garm
+	// v0.2.2, these releases come on top of the ones GitHub reports.
 	ToolsMetadataURL string `json:"tools_metadata_url,omitempty"`
 }
 

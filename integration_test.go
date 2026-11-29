@@ -22,6 +22,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	garmclient "github.com/katexochen/garm-reconcile/internal/garm"
 )
 
 // providerScript is an external provider without a backend. Garm requires
@@ -62,13 +64,19 @@ config_file = "%[2]s/provider.toml"
 `
 
 // startGarm runs a garm controller for the duration of the test and returns
-// its URL. The test is skipped if garm is not installed.
-func startGarm(t *testing.T) string {
+// its URL and version. The test is skipped if garm is not installed.
+func startGarm(t *testing.T) (url, version string) {
 	t.Helper()
 	garm, err := exec.LookPath("garm")
 	if err != nil {
 		t.Skip("garm is not installed")
 	}
+	out, err := exec.Command(garm, "--version").Output()
+	if err != nil {
+		t.Fatalf("garm --version: %v", err)
+	}
+	version = strings.TrimSpace(string(out))
+	t.Logf("testing against garm %s", version)
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -99,7 +107,7 @@ func startGarm(t *testing.T) string {
 			t.Logf("garm log:\n%s", log.String())
 		}
 	})
-	return fmt.Sprintf("http://127.0.0.1:%d", port)
+	return fmt.Sprintf("http://127.0.0.1:%d", port), version
 }
 
 const integrationState = `
@@ -189,7 +197,7 @@ gitea:
 // fake of the unit tests can only assume: the API paths and payloads, and
 // that garm reports a reconciled state the way it was declared.
 func TestAgainstGarm(t *testing.T) {
-	url := startGarm(t)
+	url, version := startGarm(t)
 
 	// reconcile applies a desired state and checks that garm matches it
 	// afterwards.
@@ -292,10 +300,38 @@ delete gitea credentials main
 delete gitea endpoint local
 `)
 
+	// Only garm v0.2.2 has a tools metadata URL for GitHub endpoints.
+	change("github:\n", `github:
+  endpoints:
+    ghes:
+      api_base_url: http://127.0.0.1:1/api/v3
+      base_url: http://127.0.0.1:1
+      upload_base_url: http://127.0.0.1:1/api/uploads
+      tools_metadata_url: http://127.0.0.1:1/releases
+`)
+	parsed, err := garmclient.ParseVersion(version)
+	if err == nil && parsed.Provides(garmclient.Release{Major: 0, Minor: 2, Patch: 2}) {
+		reconcile(state, "create github endpoint ghes\n")
+		change("      tools_metadata_url: http://127.0.0.1:1/releases\n", "")
+		reconcile(state, "update github endpoint ghes (tools_metadata_url)\n")
+	} else {
+		path := writeFile(t, t.TempDir(), "garm.yaml", state)
+		mustExecute(t, "validate", path)
+		want := "github.endpoints.ghes.tools_metadata_url requires garm v0.2.2, but "
+		for _, command := range []string{"plan", "apply"} {
+			_, _, err := execute(t, command, "-url", url, path)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("%s with garm %s = %v, want an error with %q", command, version, err, want)
+			}
+		}
+		change("      tools_metadata_url: http://127.0.0.1:1/releases\n", "")
+		reconcile(state, "create github endpoint ghes\n")
+	}
+
 	// This controller is not configured to manage webhooks.
 	change("    my-org:\n", "    my-org:\n      install_webhook: true\n")
 	path := writeFile(t, t.TempDir(), "garm.yaml", state)
-	_, _, err := execute(t, "apply", "-url", url, path)
+	_, _, err = execute(t, "apply", "-url", url, path)
 	if err == nil || !strings.Contains(err.Error(), "garm is not configured to manage webhooks") {
 		t.Errorf("apply with a webhook = %v, want it to report that garm does not manage webhooks", err)
 	}

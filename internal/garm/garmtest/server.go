@@ -423,7 +423,10 @@ func updateEndpoint(forge params.EndpointType) handler {
 		setPointer(&endpoint.APIBaseURL, update.APIBaseURL)
 		setPointer(&endpoint.BaseURL, update.BaseURL)
 		setPointer(&endpoint.UploadBaseURL, update.UploadBaseURL)
-		setString(&endpoint.ToolsMetadataURL, update.ToolsMetadataURL)
+		// Only a GitHub endpoint can go without the URL.
+		if update.ToolsMetadataURL != nil && (*update.ToolsMetadataURL != "" || forge == params.GithubEndpointType) {
+			endpoint.ToolsMetadataURL = *update.ToolsMetadataURL
+		}
 		if update.CACertBundle != nil {
 			endpoint.CACertBundle = update.CACertBundle
 		}

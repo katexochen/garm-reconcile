@@ -33,10 +33,10 @@ upstream. Where a change lands, the workaround named with it can go.
 
 - **Some values cannot be reset.** An update cannot remove the CA bundle of
   an endpoint or the `webhook_url` of the controller, and cannot return
-  `runner_bootstrap_timeout`, `minimum_job_age_backoff` or
-  `tools_metadata_url` to garm's default other than by sending the default,
-  which clients then have to know. `pool_balancer_type` of an entity cannot
-  be set back to empty.
+  `runner_bootstrap_timeout`, `minimum_job_age_backoff` or the
+  `tools_metadata_url` of a Gitea endpoint to garm's default other than by
+  sending the default, which clients then have to know. `pool_balancer_type`
+  of an entity cannot be set back to empty.
 - **New credentials take effect a moment after the update returns.** A
   request that needs the forge right after it, like reading a webhook, fails
   with HTTP 500 if the previous token was revoked. Workaround: `getWebhook`

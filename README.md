@@ -158,9 +158,10 @@ that is installed, as garm never updates one: apply once without
 
 An endpoint is an instance of a forge. Credentials name the endpoint they are
 for, which has to be declared, except for the `github.com` endpoint that garm
-ships. Endpoints take `description`, `api_base_url`, `base_url` and
-`ca_cert_bundle`, GitHub endpoints also `upload_base_url`, and Gitea endpoints
-`tools_metadata_url`.
+ships. Endpoints take `description`, `api_base_url`, `base_url`,
+`ca_cert_bundle` and `tools_metadata_url`, GitHub endpoints also
+`upload_base_url`. `tools_metadata_url` of a GitHub endpoint requires garm
+v0.2.2.
 
 garm does not change the URLs of an endpoint that has credentials and cannot
 remove a CA bundle, so both are errors. Declare a new endpoint instead.
@@ -304,9 +305,9 @@ With this unit, the state file references the secrets as
 `{ _secret: garm-admin-password }` and `{ _secret: github-token }`.
 
 garm-reconcile exits with status 3 when running it again does not help: garm
-has an admin user already and rejects the declared one, or the release of garm
-is not supported. A unit that restarts on failure should have
-`RestartPreventExitStatus=3`.
+has an admin user already and rejects the declared one, the release of garm is
+not supported, or a declared setting requires a newer release of garm. A unit
+that restarts on failure should have `RestartPreventExitStatus=3`.
 
 ## Development
 

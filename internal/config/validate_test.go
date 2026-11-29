@@ -262,14 +262,14 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: "github.endpoints.ghes.upload_base_url: must be set",
 		},
-		"GitHub endpoint with tools metadata URL": {
+		"GitHub endpoint with invalid tools metadata URL": {
 			change: func(c *Config) {
 				c.GitHub.Endpoints = map[string]Endpoint{"ghes": {
 					APIBaseURL: "https://ghes/api/v3", BaseURL: "https://ghes", UploadBaseURL: "https://ghes/up",
-					ToolsMetadataURL: "https://ghes/tools",
+					ToolsMetadataURL: "releases.json",
 				}}
 			},
-			wantErr: "github.endpoints.ghes.tools_metadata_url: only Gitea endpoints have",
+			wantErr: `github.endpoints.ghes.tools_metadata_url: "releases.json" is not an absolute URL`,
 		},
 		"Gitea endpoint with upload URL": {
 			change: func(c *Config) {

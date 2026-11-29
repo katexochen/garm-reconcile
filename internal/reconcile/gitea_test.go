@@ -201,6 +201,31 @@ func TestUndeclaredToolsMetadataURLIsGarmsDefault(t *testing.T) {
 	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
 }
 
+func TestToolsMetadataURLOfGitHubEndpoint(t *testing.T) {
+	cfg := withToolsMetadataURL()
+	srv := initialized(t, cfg)
+	toolsMetadataURL := func() (url string) {
+		srv.State(func(st *garmtest.State) { url = st.Endpoints[1].ToolsMetadataURL })
+		return url
+	}
+	assertEqual(t, "tools metadata URL", toolsMetadataURL(), "https://ghes.example.com/releases")
+	assertEqual(t, "exported endpoints", exportedState(t, srv, cfg.Admin).GitHub.Endpoints, cfg.GitHub.Endpoints)
+
+	endpoint := cfg.GitHub.Endpoints["ghes"]
+	endpoint.ToolsMetadataURL = "https://tools.example.com/releases"
+	cfg.GitHub.Endpoints["ghes"] = endpoint
+	want := []string{"update github endpoint ghes (tools_metadata_url)"}
+	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), want)
+	assertEqual(t, "tools metadata URL", toolsMetadataURL(), "https://tools.example.com/releases")
+
+	// Garm has no default for it, unlike for Gitea endpoints.
+	endpoint.ToolsMetadataURL = ""
+	cfg.GitHub.Endpoints["ghes"] = endpoint
+	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), want)
+	assertEqual(t, "tools metadata URL", toolsMetadataURL(), "")
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+}
+
 func TestCustomGitHubEndpoint(t *testing.T) {
 	cfg := desiredState()
 	cfg.GitHub.Endpoints = map[string]config.Endpoint{

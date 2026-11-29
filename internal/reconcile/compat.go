@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/katexochen/garm-reconcile/internal/config"
 	"github.com/katexochen/garm-reconcile/internal/garm"
 )
 
@@ -29,14 +30,20 @@ var supportedReleases = []garm.Release{
 }
 
 // ErrIncompatible is returned when garm is of a release that is not
-// supported. Trying again does not change that.
-var ErrIncompatible = errors.New("garm is not compatible with garm-reconcile")
+// supported or that lacks a declared setting. Trying again does not change
+// that.
+var ErrIncompatible = errors.New("garm is not compatible with garm-reconcile or the desired state")
 
 // incompatibleError marks an error as ErrIncompatible without adding to its
 // message.
 type incompatibleError struct{ error }
 
 func (incompatibleError) Is(target error) bool { return target == ErrIncompatible }
+
+// The releases that introduced what the oldest supported release lacks.
+// One that becomes the oldest supported release is removed from here,
+// along with everything that asks for it.
+var releaseV022 = garm.Release{Major: 0, Minor: 2, Patch: 2}
 
 // controllerRelease is what is known about the release of the controller.
 type controllerRelease struct {
@@ -59,4 +66,56 @@ func readRelease(version string) (controllerRelease, error) {
 		return release, incompatibleError{fmt.Errorf("garm %s is not supported, the supported releases are %s and %s", version, oldest, latest)}
 	}
 	return release, nil
+}
+
+// provides reports whether the controller is known to have what the given
+// release introduced. A build that does not tell its release is reconciled
+// like the oldest supported one: what that release does not know is left
+// alone.
+func (c controllerRelease) provides(release garm.Release) bool {
+	return c.parseErr == nil && c.parsed.Provides(release)
+}
+
+// requirement is a declared setting that garm does not have in all
+// supported releases.
+type requirement struct {
+	// setting is the path of the setting in the desired state.
+	setting string
+	// since is the release that introduced the setting.
+	since garm.Release
+}
+
+// requirements returns what cfg declares that the oldest supported release
+// does not have. Garm ignores settings it does not know, so they would be
+// reported as a change by every run.
+func requirements(cfg *config.Config) []requirement {
+	var required []requirement
+	for _, name := range sortedKeys(cfg.GitHub.Endpoints) {
+		if cfg.GitHub.Endpoints[name].ToolsMetadataURL != "" {
+			required = append(required, requirement{
+				setting: fmt.Sprintf("github.endpoints.%s.tools_metadata_url", name),
+				since:   releaseV022,
+			})
+		}
+	}
+	return required
+}
+
+// checkRequirements returns ErrIncompatible for the settings cfg declares
+// that the controller is not known to have.
+func (c controllerRelease) checkRequirements(cfg *config.Config) error {
+	var problems []error
+	for _, required := range requirements(cfg) {
+		switch {
+		case c.parseErr != nil:
+			problems = append(problems, fmt.Errorf("%s requires garm %s, but the version of garm could not be determined: %w",
+				required.setting, required.since, c.parseErr))
+		case !c.provides(required.since):
+			problems = append(problems, fmt.Errorf("%s requires garm %s, but garm is %s", required.setting, required.since, c.version))
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return incompatibleError{errors.Join(problems...)}
 }

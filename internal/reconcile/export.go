@@ -111,14 +111,17 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 		if f.typ == params.GithubEndpointType && endpoint.Name == config.DefaultGitHubEndpoint {
 			continue
 		}
-		f.cfg.Endpoints[endpoint.Name] = config.Endpoint{
-			Description:      endpoint.Description,
-			APIBaseURL:       endpoint.APIBaseURL,
-			BaseURL:          endpoint.BaseURL,
-			UploadBaseURL:    endpoint.UploadBaseURL,
-			CACertBundle:     string(endpoint.CACertBundle),
-			ToolsMetadataURL: endpoint.ToolsMetadataURL,
+		declared := config.Endpoint{
+			Description:   endpoint.Description,
+			APIBaseURL:    endpoint.APIBaseURL,
+			BaseURL:       endpoint.BaseURL,
+			UploadBaseURL: endpoint.UploadBaseURL,
+			CACertBundle:  string(endpoint.CACertBundle),
 		}
+		if r.managesToolsMetadataURL(f) {
+			declared.ToolsMetadataURL = endpoint.ToolsMetadataURL
+		}
+		f.cfg.Endpoints[endpoint.Name] = declared
 	}
 
 	credentials, err := r.client.ListCredentials(ctx, f.typ)
