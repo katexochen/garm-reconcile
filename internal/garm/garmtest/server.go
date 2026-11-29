@@ -52,7 +52,9 @@ type State struct {
 	Templates   []*params.Template
 	// Proxies include the passwords garm never returns. The controller
 	// only has them if its version is of a release that does.
-	Proxies   []*params.Proxy
+	Proxies []*params.Proxy
+	// Entities include forge instances, which the controller only serves
+	// if its version is of a release that has them, like proxies.
 	Entities  map[garm.EntityKind][]*Entity
 	Pools     []*params.Pool
 	ScaleSets []*params.ScaleSet
@@ -163,25 +165,33 @@ func NewServer(t *testing.T) *Server {
 	mux.Handle("GET /api/v1/templates/{id}", s.route(configured, (*State).getTemplate))
 	mux.Handle("PUT /api/v1/templates/{id}", s.route(configured, (*State).updateTemplate))
 	mux.Handle("DELETE /api/v1/templates/{id}", s.route(configured, (*State).deleteTemplate))
-	mux.Handle("GET /api/v1/proxies", s.route(configured, proxies((*State).listProxies)))
-	mux.Handle("POST /api/v1/proxies", s.route(configured, proxies((*State).createProxy)))
-	mux.Handle("PUT /api/v1/proxies/{id}", s.route(configured, proxies((*State).updateProxy)))
-	mux.Handle("DELETE /api/v1/proxies/{id}", s.route(configured, proxies((*State).deleteProxy)))
+	mux.Handle("GET /api/v1/proxies", s.route(configured, sinceV022((*State).listProxies)))
+	mux.Handle("POST /api/v1/proxies", s.route(configured, sinceV022((*State).createProxy)))
+	mux.Handle("PUT /api/v1/proxies/{id}", s.route(configured, sinceV022((*State).updateProxy)))
+	mux.Handle("DELETE /api/v1/proxies/{id}", s.route(configured, sinceV022((*State).deleteProxy)))
 	for kind, collection := range map[garm.EntityKind]string{
-		garm.Repository:   "repositories",
-		garm.Organization: "organizations",
-		garm.Enterprise:   "enterprises",
+		garm.Repository:    "repositories",
+		garm.Organization:  "organizations",
+		garm.Enterprise:    "enterprises",
+		garm.ForgeInstance: "forge-instances",
 	} {
+		served := func(handle handler) handler { return handle }
+		if kind == garm.ForgeInstance {
+			served = sinceV022
+		}
 		prefix := "/api/v1/" + collection
-		mux.Handle("GET "+prefix, s.route(configured, listEntities(kind)))
-		mux.Handle("POST "+prefix, s.route(configured, createEntity(kind)))
-		mux.Handle("PUT "+prefix+"/{id}", s.route(configured, updateEntity(kind)))
-		mux.Handle("DELETE "+prefix+"/{id}", s.route(configured, deleteEntity(kind)))
-		mux.Handle("GET "+prefix+"/{id}/pools", s.route(configured, listEntityPools(kind)))
-		mux.Handle("POST "+prefix+"/{id}/pools", s.route(configured, createEntityPool(kind)))
-		mux.Handle(prefix+"/{id}/webhook", s.webhooks(kind))
-		mux.Handle("GET "+prefix+"/{id}/scalesets", s.route(configured, listEntityScaleSets(kind)))
-		mux.Handle("POST "+prefix+"/{id}/scalesets", s.route(configured, createEntityScaleSet(kind)))
+		mux.Handle("GET "+prefix, s.route(configured, served(listEntities(kind))))
+		mux.Handle("POST "+prefix, s.route(configured, served(createEntity(kind))))
+		mux.Handle("PUT "+prefix+"/{id}", s.route(configured, served(updateEntity(kind))))
+		mux.Handle("DELETE "+prefix+"/{id}", s.route(configured, served(deleteEntity(kind))))
+		mux.Handle("GET "+prefix+"/{id}/pools", s.route(configured, served(listEntityPools(kind))))
+		mux.Handle("POST "+prefix+"/{id}/pools", s.route(configured, served(createEntityPool(kind))))
+		mux.Handle(prefix+"/{id}/webhook", s.webhooks(kind, served))
+		// Garm has no scale sets for forge instances, which are Gitea's.
+		if kind != garm.ForgeInstance {
+			mux.Handle("GET "+prefix+"/{id}/scalesets", s.route(configured, listEntityScaleSets(kind)))
+			mux.Handle("POST "+prefix+"/{id}/scalesets", s.route(configured, createEntityScaleSet(kind)))
+		}
 	}
 	mux.Handle("GET /api/v1/pools", s.route(configured, (*State).listPools))
 	mux.Handle("GET /api/v1/pools/{id}", s.route(configured, (*State).getPool))
@@ -615,12 +625,18 @@ func deleteCredentials(forge params.EndpointType) handler {
 		if err != nil {
 			return nil, err
 		}
-		for _, entities := range st.Entities {
-			for _, e := range entities {
-				if e.Endpoint.EndpointType == forge && strings.EqualFold(e.CredentialsName, creds.Name) {
-					return nil, badRequest("cannot delete credentials with entities")
-				}
-			}
+		inUse := func(kind garm.EntityKind) bool {
+			return slices.ContainsFunc(st.Entities[kind], func(e *Entity) bool {
+				return e.Endpoint.EndpointType == forge && strings.EqualFold(e.CredentialsName, creds.Name)
+			})
+		}
+		if inUse(garm.Repository) || inUse(garm.Organization) || inUse(garm.Enterprise) {
+			return nil, badRequest("cannot delete credentials with entities")
+		}
+		// Garm v0.2.2 does not check for forge instances, its database
+		// refuses with an error it does not describe.
+		if inUse(garm.ForgeInstance) {
+			return nil, &apiError{http.StatusInternalServerError, "Server error", ""}
 		}
 		st.Credentials = slices.DeleteFunc(st.Credentials, func(c *Credentials) bool { return c == creds })
 		return nil, nil
@@ -734,10 +750,9 @@ func (st *State) deleteTemplate(r *http.Request) (any, error) {
 	return nil, nil
 }
 
-// proxies serves an endpoint that garm has for proxies since v0.2.2. A
-// controller of another version answers like garm does on paths it does not
-// serve.
-func proxies(handle handler) handler {
+// sinceV022 serves an endpoint that garm has since v0.2.2. A controller of
+// another version answers like garm does on paths it does not serve.
+func sinceV022(handle handler) handler {
 	return func(st *State, r *http.Request) (any, error) {
 		if !st.isV022() {
 			return nil, &apiError{http.StatusNotFound, "Not found", "Resource not found"}
@@ -864,9 +879,14 @@ func wireEntity(kind garm.EntityKind, e *Entity) any {
 			ID: e.ID, Name: e.Name, CredentialsName: e.CredentialsName,
 			PoolBalancerType: e.PoolBalancerType, AgentMode: e.AgentMode, Endpoint: e.Endpoint,
 		}
-	default:
+	case garm.Enterprise:
 		return params.Enterprise{
 			ID: e.ID, Name: e.Name, CredentialsName: e.CredentialsName,
+			PoolBalancerType: e.PoolBalancerType, AgentMode: e.AgentMode, Endpoint: e.Endpoint,
+		}
+	default:
+		return params.ForgeInstance{
+			ID: e.ID, CredentialsName: e.CredentialsName,
 			PoolBalancerType: e.PoolBalancerType, AgentMode: e.AgentMode, Endpoint: e.Endpoint,
 		}
 	}
@@ -887,6 +907,9 @@ func createEntity(kind garm.EntityKind) handler {
 		create, err := decode[garm.CreateEntityParams](r)
 		if err != nil {
 			return nil, err
+		}
+		if kind == garm.ForgeInstance {
+			return st.createForgeInstance(create)
 		}
 		if create.Name == "" || (kind == garm.Repository && create.Owner == "") {
 			return nil, badRequest("missing name")
@@ -925,6 +948,42 @@ func createEntity(kind garm.EntityKind) handler {
 		st.Entities[kind] = append(st.Entities[kind], entity)
 		return wireEntity(kind, entity), nil
 	}
+}
+
+// createForgeInstance creates a forge instance, which is identified by its
+// endpoint, like garm does.
+func (st *State) createForgeInstance(create garm.CreateEntityParams) (any, error) {
+	if create.EndpointName == "" || create.CredentialsName == "" || create.WebhookSecret == "" {
+		return nil, badRequest("missing endpoint name, credentials name or webhook secret")
+	}
+	if create.ForgeType != params.GiteaEndpointType {
+		return nil, badRequest("forge type %q does not support instance-level pools", create.ForgeType)
+	}
+	creds := st.findCredentials(params.GiteaEndpointType, create.CredentialsName)
+	if creds == nil {
+		return nil, badRequest("credentials %s not defined", create.CredentialsName)
+	}
+	// Unlike elsewhere, garm compares the names with regard to case.
+	if creds.Endpoint.Name != create.EndpointName {
+		return nil, badRequest("credentials endpoint %q does not match requested endpoint %q", creds.Endpoint.Name, create.EndpointName)
+	}
+	for _, e := range st.Entities[garm.ForgeInstance] {
+		if strings.EqualFold(e.Endpoint.Name, create.EndpointName) {
+			return nil, conflict("forge instance for endpoint %s already exists", create.EndpointName)
+		}
+	}
+	instance := &Entity{
+		Entity: garm.Entity{
+			ID:               fmt.Sprintf("forge-instance-%d", st.newID()),
+			CredentialsName:  creds.Name,
+			PoolBalancerType: create.PoolBalancerType,
+			AgentMode:        create.AgentMode,
+			Endpoint:         creds.Endpoint,
+		},
+		WebhookSecret: create.WebhookSecret,
+	}
+	st.Entities[garm.ForgeInstance] = append(st.Entities[garm.ForgeInstance], instance)
+	return wireEntity(garm.ForgeInstance, instance), nil
 }
 
 func (st *State) entityByID(kind garm.EntityKind, r *http.Request) (*Entity, error) {
@@ -972,7 +1031,7 @@ func updateEntity(kind garm.EntityKind) handler {
 func (st *State) entityPools(entity *Entity) []*params.Pool {
 	var pools []*params.Pool
 	for _, p := range st.Pools {
-		if entity.ID == p.RepoID || entity.ID == p.OrgID || entity.ID == p.EnterpriseID {
+		if entity.ID == p.RepoID || entity.ID == p.OrgID || entity.ID == p.EnterpriseID || entity.ID == p.ForgeInstanceID {
 			pools = append(pools, p)
 		}
 	}
@@ -1107,6 +1166,8 @@ func createEntityPool(kind garm.EntityKind) handler {
 			pool.OrgID = entity.ID
 		case garm.Enterprise:
 			pool.EnterpriseID = entity.ID
+		case garm.ForgeInstance:
+			pool.ForgeInstanceID = entity.ID
 		}
 		st.Pools = append(st.Pools, pool)
 		return *pool, nil
@@ -1458,8 +1519,9 @@ func (st *State) listScaleSetInstances(r *http.Request) (any, error) {
 
 // webhooks serves the webhook of an entity, unless the controller does not
 // manage webhooks or the entity is an enterprise, for which garm has none.
-func (s *Server) webhooks(kind garm.EntityKind) http.Handler {
-	serve := s.route(configured, func(st *State, r *http.Request) (any, error) {
+// served is how the entities of the kind are served.
+func (s *Server) webhooks(kind garm.EntityKind, served func(handler) handler) http.Handler {
+	serve := s.route(configured, served(func(st *State, r *http.Request) (any, error) {
 		entity, err := st.entityByID(kind, r)
 		if err != nil {
 			return nil, err
@@ -1509,7 +1571,7 @@ func (s *Server) webhooks(kind garm.EntityKind) http.Handler {
 			return nil, nil
 		}
 		return *entity.Webhook, nil
-	})
+	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		managed := s.state.ManageWebhooks && kind != garm.Enterprise

@@ -325,6 +325,107 @@ func testPools(t *testing.T, client *garm.Client, srv *garmtest.Server, kind gar
 	}
 }
 
+func TestForgeInstances(t *testing.T) {
+	ctx := context.Background()
+	client, srv := configuredClient(t)
+	gitea := params.GiteaEndpointType
+	for endpoint, creds := range map[string]string{"local": "main", "other": "elsewhere"} {
+		create := garm.CreateEndpointParams{Name: endpoint, APIBaseURL: "http://" + endpoint + "/api/v1", BaseURL: "http://" + endpoint}
+		if err := client.CreateEndpoint(ctx, gitea, create); err != nil {
+			t.Fatal(err)
+		}
+		err := client.CreateCredentials(ctx, gitea, params.CreateGithubCredentialsParams{
+			Name: creds, Endpoint: endpoint, AuthType: params.ForgeAuthTypePAT, PAT: params.GithubPAT{OAuth2Token: "token"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	create := garm.CreateEntityParams{EndpointName: "local", CredentialsName: "elsewhere", WebhookSecret: "secret", ForgeType: gitea}
+	if _, err := client.CreateEntity(ctx, garm.ForgeInstance, create); !garm.IsBadRequest(err) {
+		t.Errorf("CreateEntity() with credentials of another endpoint: error = %v, want a bad request", err)
+	}
+	create.CredentialsName = "main"
+	create.ForgeType = params.GithubEndpointType
+	if _, err := client.CreateEntity(ctx, garm.ForgeInstance, create); !garm.IsBadRequest(err) {
+		t.Errorf("CreateEntity() for GitHub: error = %v, want a bad request", err)
+	}
+	create.ForgeType = gitea
+	created, err := client.CreateEntity(ctx, garm.ForgeInstance, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conflict *garm.Error
+	if _, err := client.CreateEntity(ctx, garm.ForgeInstance, create); !errors.As(err, &conflict) || conflict.StatusCode != http.StatusConflict {
+		t.Errorf("CreateEntity() for an endpoint that has one: error = %v, want a conflict", err)
+	}
+
+	instances, err := client.ListEntities(ctx, garm.ForgeInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(instances) != 1 || instances[0].ID != created.ID || instances[0].FullName() != "local" || instances[0].CredentialsName != "main" {
+		t.Fatalf("ListEntities() = %+v, want the forge instance of the endpoint local", instances)
+	}
+
+	update := params.UpdateEntityParams{CredentialsName: "elsewhere"}
+	if err := client.UpdateEntity(ctx, garm.ForgeInstance, created.ID, update); !garm.IsBadRequest(err) {
+		t.Errorf("UpdateEntity() with credentials of another endpoint: error = %v, want a bad request", err)
+	}
+	update = params.UpdateEntityParams{PoolBalancerType: params.PoolBalancerTypePack, AgentMode: ptr(true)}
+	if err := client.UpdateEntity(ctx, garm.ForgeInstance, created.ID, update); err != nil {
+		t.Fatal(err)
+	}
+	instances, err = client.ListEntities(ctx, garm.ForgeInstance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := instances[0]; got.PoolBalancerType != params.PoolBalancerTypePack || !got.AgentMode {
+		t.Errorf("forge instance after update = %+v, want pack balancing and agent mode", got)
+	}
+
+	// Garm leaves it to its database to refuse.
+	creds, err := client.ListCredentials(ctx, gitea)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range creds {
+		if err := client.DeleteCredentials(ctx, gitea, c.ID); c.Name == "main" && !garm.IsServerError(err) {
+			t.Errorf("DeleteCredentials() of credentials in use: error = %v, want a server error", err)
+		}
+	}
+
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks = true })
+	if _, err := client.GetWebhook(ctx, garm.ForgeInstance, created.ID); !garm.IsNotFound(err) {
+		t.Errorf("GetWebhook() = %v, want not found", err)
+	}
+	if err := client.InstallWebhook(ctx, garm.ForgeInstance, created.ID, params.InstallWebhookParams{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.GetWebhook(ctx, garm.ForgeInstance, created.ID); err != nil {
+		t.Errorf("GetWebhook() after install = %v", err)
+	}
+
+	testPools(t, client, srv, garm.ForgeInstance, created.ID)
+
+	if err := client.DeleteEntity(ctx, garm.ForgeInstance, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if instances, err := client.ListEntities(ctx, garm.ForgeInstance); err != nil || len(instances) != 0 {
+		t.Errorf("ListEntities() after delete = %+v, %v, want none", instances, err)
+	}
+
+	// Garm v0.2.1 has no forge instances.
+	srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.1" })
+	if _, err := client.ListEntities(ctx, garm.ForgeInstance); !garm.IsNotFound(err) {
+		t.Errorf("ListEntities() with garm v0.2.1: error = %v, want not found", err)
+	}
+	if _, err := client.GetWebhook(ctx, garm.ForgeInstance, created.ID); !errors.Is(err, garm.ErrNoWebhooks) {
+		t.Errorf("GetWebhook() with garm v0.2.1: error = %v, want it to look like garm manages no webhooks", err)
+	}
+}
+
 func TestErrorMessage(t *testing.T) {
 	ctx := context.Background()
 	client := newClient(t, garmtest.NewServer(t))
