@@ -48,7 +48,9 @@ func (c *Config) Validate() error {
 	var p problems
 	c.Admin.validate(&p)
 	c.Controller.validate(&p)
-	c.GitHub.validate("github", &p)
+	github := c.GitHub
+	github.Endpoints = c.GitHubEndpoints()
+	github.validate("github", &p)
 	c.Gitea.validate("gitea", &p)
 	c.Gitea.validateGitea(&p)
 	c.validateSharedNames(&p)

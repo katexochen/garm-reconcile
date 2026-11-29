@@ -348,6 +348,22 @@ delete gitea endpoint local
 		reconcile(state, "create github endpoint ghes\n")
 	}
 
+	// The endpoint garm ships is updated in place, and is the one garm
+	// ships again once it is no longer declared.
+	change("  endpoints:\n", "  endpoints:\n    github.com:\n      description: declared\n")
+	reconcile(state, "update github endpoint github.com (description)\n")
+	const tools = "      tools_metadata_url: http://127.0.0.1:1/tools\n"
+	change("      description: declared\n", "      description: declared\n"+tools)
+	if hasV022 {
+		reconcile(state, "update github endpoint github.com (tools_metadata_url)\n")
+		change("    github.com:\n      description: declared\n"+tools, "")
+		reconcile(state, "update github endpoint github.com (description, tools_metadata_url)\n")
+	} else {
+		refused("github.endpoints.github.com.tools_metadata_url")
+		change("    github.com:\n      description: declared\n"+tools, "")
+		reconcile(state, "update github endpoint github.com (description)\n")
+	}
+
 	const reserve = "      reserve_usage_enabled: true\n      reserve_usage_percentage: 20\n"
 	change("    renamed:\n", "    renamed:\n"+reserve)
 	if hasV022 {

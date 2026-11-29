@@ -192,6 +192,13 @@ endpoint.
 garm does not change the URLs of an endpoint that has credentials and cannot
 remove a CA bundle, so both are errors. Declare a new endpoint instead.
 
+The `github.com` endpoint can be declared like any other, to give it a
+`tools_metadata_url` for example. Its URLs can be left out, but its
+description is the declared one, as for any endpoint: garm ships it as
+`The github.com endpoint`. It is updated in place and never deleted. Not
+declared, it is set back to what garm ships, which is an error where garm
+cannot do that: declare it the way it is then, like `export` does.
+
 ### Credentials
 
 Credentials take `description`, `endpoint` and either `pat` or `app`. Their
@@ -354,11 +361,15 @@ setting, it is reset to garm's default wherever it is not declared, so run
 `plan` after updating it. The release notes list these settings. The latest of
 them are settings of the [controller](#controller), like
 `garm_agent_releases_url` and `enable_agent_tools_sync`, of
-[endpoints](#endpoints), like `use_internal_tools_metadata`, and of GitHub
+[endpoints](#endpoints), like `use_internal_tools_metadata`, including the
+`github.com` endpoint that garm ships, and of GitHub
 [credentials](#credentials). Of these:
 
 - Removing the CA bundle of the controller keeps new runners from trusting
   garm, as every runner is handed the bundle when it is set up.
+- Where the `github.com` endpoint is not declared, its description, URLs and
+  `tools_metadata_url` are reset. If it has a CA bundle, or other URLs while
+  credentials use it, `plan` and `apply` fail until it is declared.
 - On garm v0.2.2, GitHub credentials lose the rate limit they reserve unless
   they declare `reserve_usage_enabled` and `reserve_usage_percentage`.
 

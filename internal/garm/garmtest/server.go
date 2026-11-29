@@ -134,8 +134,8 @@ func NewServer(t *testing.T) *Server {
 	}}
 	// It also has an endpoint for github.com.
 	s.state.Endpoints = []*params.ForgeEndpoint{{
-		Name: "github.com", EndpointType: params.GithubEndpointType,
-		APIBaseURL: "https://api.github.com", BaseURL: "https://github.com", UploadBaseURL: "https://uploads.github.com",
+		Name: "github.com", Description: "The github.com endpoint", EndpointType: params.GithubEndpointType,
+		APIBaseURL: "https://api.github.com/", BaseURL: "https://github.com", UploadBaseURL: "https://uploads.github.com/",
 	}}
 
 	mux := http.NewServeMux()

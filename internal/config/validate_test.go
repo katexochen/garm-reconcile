@@ -449,6 +449,19 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: "gitea.endpoints.GitHub.com: garm has no room for this endpoint next to the GitHub endpoint github.com",
 		},
+		"default endpoint with a relative URL": {
+			change: func(c *Config) {
+				c.GitHub.Endpoints = map[string]Endpoint{"github.com": {UploadBaseURL: "uploads"}}
+			},
+			wantErr: `github.endpoints.github.com.upload_base_url: "uploads" is not an absolute URL`,
+		},
+		"gitea endpoint named like the default one": {
+			change: func(c *Config) {
+				c.GitHub = Forge{}
+				c.Gitea.Endpoints = map[string]Endpoint{"github.com": {}}
+			},
+			wantErr: "gitea.endpoints.github.com.api_base_url: must be set",
+		},
 		"endpoints that only differ in case": {
 			change: func(c *Config) {
 				c.Gitea.Endpoints = map[string]Endpoint{
@@ -492,6 +505,35 @@ func TestValidate(t *testing.T) {
 				t.Errorf("Validate() = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+// The endpoint garm ships has its URLs already.
+func TestValidateDefaultGitHubEndpoint(t *testing.T) {
+	for _, name := range []string{"github.com", "GitHub.com"} {
+		cfg := validConfig()
+		cfg.GitHub.Endpoints = map[string]Endpoint{name: {ToolsMetadataURL: "https://tools.example.com/releases"}}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate() with %s = %v, want it to pass without URLs", name, err)
+		}
+		want := Endpoint{
+			APIBaseURL:       "https://api.github.com/",
+			BaseURL:          "https://github.com",
+			UploadBaseURL:    "https://uploads.github.com/",
+			ToolsMetadataURL: "https://tools.example.com/releases",
+		}
+		if got := cfg.GitHubEndpoints()[name]; got != want {
+			t.Errorf("GitHubEndpoints()[%s] = %+v, want %+v", name, got, want)
+		}
+
+		declared := Endpoint{APIBaseURL: "https://proxy/api", BaseURL: "https://proxy", UploadBaseURL: "https://proxy/uploads"}
+		cfg.GitHub.Endpoints[name] = declared
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate() with the URLs of %s = %v, want it to pass", name, err)
+		}
+		if got := cfg.GitHubEndpoints()[name]; got != declared {
+			t.Errorf("GitHubEndpoints()[%s] = %+v, want %+v", name, got, declared)
+		}
 	}
 }
 

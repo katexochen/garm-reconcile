@@ -21,9 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
 	"github.com/cloudbase/garm/params"
+	"github.com/cloudbase/garm/util/appdefaults"
 	"sigs.k8s.io/yaml"
 )
 
@@ -38,6 +40,46 @@ type Config struct {
 // DefaultGitHubEndpoint is the endpoint garm ships, which can be used
 // without being declared.
 const DefaultGitHubEndpoint = "github.com"
+
+// DefaultGitHubEndpointSettings returns DefaultGitHubEndpoint the way garm
+// creates it, which is what the endpoint is to be when it is not declared.
+func DefaultGitHubEndpointSettings() Endpoint {
+	return Endpoint{
+		Description:   "The github.com endpoint",
+		APIBaseURL:    appdefaults.GithubDefaultBaseURL,
+		BaseURL:       appdefaults.DefaultGithubURL,
+		UploadBaseURL: appdefaults.GithubDefaultUploadBaseURL,
+	}
+}
+
+// IsDefaultGitHubEndpoint reports whether a GitHub endpoint of the given
+// name is DefaultGitHubEndpoint. Garm compares the names of endpoints
+// without regard to case.
+func IsDefaultGitHubEndpoint(name string) bool {
+	return strings.EqualFold(name, DefaultGitHubEndpoint)
+}
+
+// GitHubEndpoints returns the GitHub endpoints as they are declared, which
+// for DefaultGitHubEndpoint is with the URLs of garm where it has none.
+func (c *Config) GitHubEndpoints() map[string]Endpoint {
+	endpoints := map[string]Endpoint{}
+	for name, endpoint := range c.GitHub.Endpoints {
+		if IsDefaultGitHubEndpoint(name) {
+			settings := DefaultGitHubEndpointSettings()
+			if endpoint.APIBaseURL == "" {
+				endpoint.APIBaseURL = settings.APIBaseURL
+			}
+			if endpoint.BaseURL == "" {
+				endpoint.BaseURL = settings.BaseURL
+			}
+			if endpoint.UploadBaseURL == "" {
+				endpoint.UploadBaseURL = settings.UploadBaseURL
+			}
+		}
+		endpoints[name] = endpoint
+	}
+	return endpoints
+}
 
 // Admin is the user garm-reconcile authenticates as. It is created when the
 // controller is not initialized yet.
@@ -89,8 +131,9 @@ type Forge struct {
 // Endpoint is an instance of a forge.
 type Endpoint struct {
 	Description string `json:"description,omitempty"`
-	APIBaseURL  string `json:"api_base_url"`
-	BaseURL     string `json:"base_url"`
+	// The URLs are only optional for DefaultGitHubEndpoint.
+	APIBaseURL string `json:"api_base_url"`
+	BaseURL    string `json:"base_url"`
 	// UploadBaseURL is required for GitHub and not used by Gitea.
 	UploadBaseURL string `json:"upload_base_url,omitempty"`
 	// CACertBundle holds PEM encoded certificates.

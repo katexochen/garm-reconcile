@@ -19,6 +19,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -161,6 +163,8 @@ func TestExportedStateFile(t *testing.T) {
 	delete(cfg.GitHub.Repositories, "owner/repo")
 	delete(cfg.GitHub.Enterprises, "corp")
 	srv := initialized(t, cfg)
+	// Of the endpoint garm ships, the state file has what differs from it.
+	srv.State(func(st *garmtest.State) { st.Endpoints[0].ToolsMetadataURL = "https://tools.example.com/releases" })
 
 	exported, err := export(t, srv, cfg.Admin)
 	if err != nil {
@@ -188,6 +192,10 @@ github:
       pat:
         oauth2_token:
           _secret: github-main-token
+  endpoints:
+    github.com:
+      description: The github.com endpoint
+      tools_metadata_url: https://tools.example.com/releases
   organizations:
     my-org:
       credentials_name: main
@@ -208,6 +216,101 @@ github:
 `
 	if string(data) != want {
 		t.Errorf("state file:\n%s\nwant:\n%s", data, want)
+	}
+}
+
+// The endpoint garm ships is exported with what differs from the way garm
+// ships it, for every release that is reconciled.
+func TestExportDefaultEndpoint(t *testing.T) {
+	const tools = "https://tools.example.com/releases"
+	bundle := garmtest.Certificate(t)
+	tests := map[string]struct {
+		change func(*params.ForgeEndpoint)
+		// want is the exported endpoint, apart from its tools metadata
+		// URL. It is nil if the endpoint is not exported.
+		want *config.Endpoint
+		// inUse tells whether credentials use the endpoint, which is when
+		// garm keeps its URLs.
+		inUse bool
+	}{
+		"untouched": {change: func(*params.ForgeEndpoint) {}, inUse: true},
+		"description": {
+			change: func(e *params.ForgeEndpoint) { e.Description = "changed by hand" },
+			want:   &config.Endpoint{Description: "changed by hand"},
+			inUse:  true,
+		},
+		"no description": {
+			change: func(e *params.ForgeEndpoint) { e.Description = "" },
+			want:   &config.Endpoint{},
+			inUse:  true,
+		},
+		"CA bundle": {
+			change: func(e *params.ForgeEndpoint) { e.CACertBundle = []byte(bundle) },
+			want:   &config.Endpoint{Description: "The github.com endpoint", CACertBundle: bundle},
+			inUse:  true,
+		},
+		"URL": {
+			change: func(e *params.ForgeEndpoint) { e.BaseURL = "https://proxy.example.com" },
+			want:   &config.Endpoint{Description: "The github.com endpoint", BaseURL: "https://proxy.example.com"},
+		},
+		"all URLs": {
+			change: func(e *params.ForgeEndpoint) {
+				e.APIBaseURL, e.BaseURL, e.UploadBaseURL = "https://proxy.example.com/api", "https://proxy.example.com", "https://proxy.example.com/uploads"
+			},
+			want: &config.Endpoint{
+				Description: "The github.com endpoint",
+				APIBaseURL:  "https://proxy.example.com/api", BaseURL: "https://proxy.example.com", UploadBaseURL: "https://proxy.example.com/uploads",
+			},
+		},
+	}
+	// Only garm v0.2.2 is known to have the tools metadata URL.
+	for version, managesTools := range map[string]bool{"v0.2.2": true, "v0.2.1": false, "": false} {
+		for name, tt := range tests {
+			for _, withTools := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s of garm %q, tools metadata URL %t", name, version, withTools), func(t *testing.T) {
+					cfg := desiredState()
+					if !tt.inUse {
+						cfg = withUnusedDefaultEndpoint()
+					}
+					srv := initialized(t, cfg)
+					srv.State(func(st *garmtest.State) {
+						st.Controller.Version = version
+						tt.change(st.Endpoints[0])
+						if withTools {
+							st.Endpoints[0].ToolsMetadataURL = tools
+						}
+					})
+					before := defaultEndpoint(srv)
+
+					want := maps.Clone(cfg.GitHub.Endpoints)
+					if want == nil {
+						want = map[string]config.Endpoint{}
+					}
+					switch {
+					case tt.want != nil:
+						want["github.com"] = *tt.want
+					case withTools && managesTools:
+						want["github.com"] = config.Endpoint{Description: "The github.com endpoint"}
+					}
+					if endpoint, ok := want["github.com"]; ok && withTools && managesTools {
+						endpoint.ToolsMetadataURL = tools
+						want["github.com"] = endpoint
+					}
+					if len(want) == 0 {
+						want = nil
+					}
+
+					exported := exportedState(t, srv, cfg.Admin)
+					assertEqual(t, "exported endpoints", exported.GitHub.Endpoints, want)
+					r := run{srv: srv, cfg: exported, dryRun: true}
+					assertEqual(t, "changes", r.ensure(t), nil)
+					assertEqual(t, "pruned", r.prune(t), nil)
+					assertEqual(t, "requests that change the controller", takeMutations(srv), nil)
+					assertEqual(t, "changes of apply", run{srv: srv, cfg: exported}.prune(t), nil)
+					assertEqual(t, "endpoint", defaultEndpoint(srv), before)
+				})
+			}
+		}
 	}
 }
 

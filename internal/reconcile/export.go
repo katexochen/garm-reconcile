@@ -121,10 +121,6 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 	}
 	f.cfg.Endpoints = map[string]config.Endpoint{}
 	for _, endpoint := range endpoints {
-		// The endpoint garm ships is used without being declared.
-		if f.typ == params.GithubEndpointType && endpoint.Name == config.DefaultGitHubEndpoint {
-			continue
-		}
 		declared := config.Endpoint{
 			Description:   endpoint.Description,
 			APIBaseURL:    endpoint.APIBaseURL,
@@ -134,6 +130,23 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 		}
 		if r.managesToolsMetadataURL(f) {
 			declared.ToolsMetadataURL = endpoint.ToolsMetadataURL
+		}
+		if f.typ == params.GithubEndpointType && config.IsDefaultGitHubEndpoint(endpoint.Name) {
+			// Not declared, the endpoint garm ships is what garm ships,
+			// and so are the URLs it is declared without.
+			shipped := config.DefaultGitHubEndpointSettings()
+			if declared == shipped {
+				continue
+			}
+			if declared.APIBaseURL == shipped.APIBaseURL {
+				declared.APIBaseURL = ""
+			}
+			if declared.BaseURL == shipped.BaseURL {
+				declared.BaseURL = ""
+			}
+			if declared.UploadBaseURL == shipped.UploadBaseURL {
+				declared.UploadBaseURL = ""
+			}
 		}
 		if f.typ == params.GiteaEndpointType && endpoint.UseInternalToolsMetadata != nil {
 			declared.UseInternalToolsMetadata = *endpoint.UseInternalToolsMetadata
