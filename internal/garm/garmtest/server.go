@@ -1150,6 +1150,7 @@ func (st *State) updateScaleSet(r *http.Request) (any, error) {
 	setString(&set.Flavor, update.Flavor)
 	setString((*string)(&set.OSType), string(update.OSType))
 	setString((*string)(&set.OSArch), string(update.OSArch))
+	setPointer(&set.DisableUpdate, update.DisableUpdate)
 	setPointer(&set.Enabled, update.Enabled)
 	setPointer(&set.MaxRunners, update.MaxRunners)
 	setPointer(&set.MinIdleRunners, update.MinIdleRunners)

@@ -182,9 +182,10 @@ Scale sets take the fields of garm's request to create a scale set, except for
 `name`, which is the name they are declared under, `scale_set_id` and
 `proxy_id`. Like pools, they name their template in `template`.
 
-garm cannot change `provider_name`, `labels` and `disable_update` of a scale
-set. Changing them is an error. Declare the scale set under another name
-instead, and let `-prune` delete the existing one.
+garm cannot change `provider_name` and `labels` of a scale set, and
+`disable_update` only since v0.2.2. Changing them is an error. Declare the
+scale set under another name instead, and let `-prune` delete the existing
+one.
 
 ### Templates
 

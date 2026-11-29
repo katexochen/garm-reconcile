@@ -93,12 +93,16 @@ func (r *Reconciler) updateScaleSet(ctx context.Context, f *forge, name string, 
 		return err
 	}
 	// Garm cannot change these, and GitHub has no room for a replacement
-	// under the same name. Garm v0.2.2 can change disable_update.
-	for _, immutable := range []string{"provider_name", "labels", "disable_update"} {
+	// under the same name.
+	for _, immutable := range []string{"provider_name", "labels"} {
 		if slices.Contains(fields, immutable) {
 			return fmt.Errorf("%s %s: %s cannot be changed, declare a scale set with another name instead",
 				f.kind("scale set"), name, immutable)
 		}
+	}
+	if slices.Contains(fields, "disable_update") && !r.release.provides(releaseV022) {
+		return fmt.Errorf("%s %s: disable_update can only be changed by garm %s or newer, declare a scale set with another name instead",
+			f.kind("scale set"), name, releaseV022)
 	}
 	return r.apply(Change{Action: Update, Kind: f.kind("scale set"), Name: name, Fields: fields}, func() error {
 		return r.client.UpdateScaleSet(ctx, id, scaleSetUpdate(want, fields))
@@ -157,6 +161,7 @@ func scaleSetUpdate(want params.CreateScaleSetParams, fields []string) params.Up
 	}
 	update := params.UpdateScaleSetParams{
 		RunnerPrefix:      params.RunnerPrefix{Prefix: want.GetRunnerPrefix()},
+		DisableUpdate:     &want.DisableUpdate,
 		Enabled:           &want.Enabled,
 		MaxRunners:        &want.MaxRunners,
 		MinIdleRunners:    &want.MinIdleRunners,

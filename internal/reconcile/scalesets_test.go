@@ -152,11 +152,14 @@ func TestCredentialsOfEntityWithScaleSetAreRenamed(t *testing.T) {
 	assertEqual(t, "changes of the second run", r.ensure(t), nil)
 }
 
+func scaleSetUpdates(mutations []string) []string {
+	return slices.DeleteFunc(mutations, func(m string) bool { return !strings.HasPrefix(m, "PUT /api/v1/scalesets/") })
+}
+
 func TestScaleSetImmutableSettings(t *testing.T) {
 	tests := map[string]func(*config.ScaleSet){
-		"provider_name":  func(s *config.ScaleSet) { s.ProviderName = "lxd" },
-		"labels":         func(s *config.ScaleSet) { s.Labels = []string{"other"} },
-		"disable_update": func(s *config.ScaleSet) { s.DisableUpdate = true },
+		"provider_name": func(s *config.ScaleSet) { s.ProviderName = "lxd" },
+		"labels":        func(s *config.ScaleSet) { s.Labels = []string{"other"} },
 	}
 	for field, change := range tests {
 		t.Run(field, func(t *testing.T) {
@@ -172,7 +175,43 @@ func TestScaleSetImmutableSettings(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("Ensure() = %v, want it to contain %q", err, want)
 			}
-			assertEqual(t, "mutations after the credentials", len(takeMutations(srv)), 1)
+			assertEqual(t, "updates of scale sets", len(scaleSetUpdates(takeMutations(srv))), 0)
+		})
+	}
+}
+
+func TestScaleSetDisableUpdate(t *testing.T) {
+	changed := func() *config.Config {
+		cfg := withScaleSet()
+		set := scaleSet()
+		set.DisableUpdate = true
+		cfg.GitHub.Organizations["my-org"].ScaleSets["coco-set"] = set
+		return cfg
+	}
+
+	srv := initialized(t, withScaleSet())
+	want := []string{"update github scale set my-org/coco-set (disable_update)"}
+	assertEqual(t, "changes", run{srv: srv, cfg: changed()}.ensure(t), want)
+	srv.State(func(st *garmtest.State) {
+		assertEqual(t, "disable_update", st.ScaleSets[0].DisableUpdate, true)
+	})
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: changed()}.ensure(t), nil)
+
+	// Garm v0.2.1 ignores the setting in an update.
+	for _, version := range []string{"v0.2.1", "v0.2.2-rc1", ""} {
+		srv := initialized(t, withScaleSet())
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		for _, dryRun := range []bool{true, false} {
+			rec, _ := run{srv: srv, cfg: changed(), dryRun: dryRun}.reconciler(t)
+			err := rec.Ensure(context.Background())
+			want := "github scale set my-org/coco-set: disable_update can only be changed by garm v0.2.2 or newer"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("Ensure() with garm %q = %v, want it to contain %q", version, err, want)
+			}
+		}
+		assertEqual(t, "updates of scale sets", len(scaleSetUpdates(takeMutations(srv))), 0)
+		srv.State(func(st *garmtest.State) {
+			assertEqual(t, "disable_update", st.ScaleSets[0].DisableUpdate, false)
 		})
 	}
 }
@@ -260,7 +299,6 @@ func populatedScaleSet(t *testing.T, seed uint) params.CreateScaleSetParams {
 	}
 	spec.Name = ""
 	spec.ProviderName = "incus"
-	spec.DisableUpdate = true
 	// Proxies are not managed.
 	spec.ProxyID = nil
 	spec.OSType = []commonparams.OSType{commonparams.Linux, commonparams.Windows}[seed%2]
@@ -279,7 +317,7 @@ func TestEnsureCoversAllScaleSetFields(t *testing.T) {
 	cfg.GitHub.Organizations["my-org"].ScaleSets["coco-set"] = config.ScaleSet{CreateScaleSetParams: populatedScaleSet(t, 2)}
 	fields := jsonNames(reflect.TypeFor[params.CreateScaleSetParams]())
 	fields = slices.DeleteFunc(fields, func(name string) bool {
-		return slices.Contains([]string{"name", "scale_set_id", "provider_name", "labels", "disable_update", "proxy_id"}, name)
+		return slices.Contains([]string{"name", "scale_set_id", "provider_name", "labels", "proxy_id"}, name)
 	})
 	slices.Sort(fields)
 	changes := run{srv: srv, cfg: cfg}.ensure(t)
