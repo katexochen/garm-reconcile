@@ -338,6 +338,60 @@ func TestEnsureAppCredentials(t *testing.T) {
 	assertEqual(t, "changes of the second run", changes, nil)
 }
 
+func TestReserveUsageOfCredentials(t *testing.T) {
+	cfg := withReserveUsage()
+	srv := initialized(t, cfg)
+	reserve := func() (enabled bool, percentage int) {
+		srv.State(func(st *garmtest.State) {
+			enabled, percentage = st.Credentials[0].ReserveUsageEnabled, st.Credentials[0].ReserveUsagePercentage
+		})
+		return enabled, percentage
+	}
+	wantReserve := func(wantEnabled bool, wantPercentage int) {
+		t.Helper()
+		if enabled, percentage := reserve(); enabled != wantEnabled || percentage != wantPercentage {
+			t.Errorf("reserve = %v, %d, want %v, %d", enabled, percentage, wantEnabled, wantPercentage)
+		}
+	}
+	wantReserve(true, 20)
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+	exported := exportedState(t, srv, cfg.Admin).GitHub.Credentials["main"]
+	assertEqual(t, "exported reserve", exported.ReserveUsageEnabled, true)
+	assertEqual(t, "exported percentage", exported.ReserveUsagePercentage, 20)
+
+	creds := cfg.GitHub.Credentials["main"]
+	creds.ReserveUsagePercentage = 50
+	cfg.GitHub.Credentials["main"] = creds
+	changes := run{srv: srv, cfg: cfg, dryRun: true}.ensure(t)
+	assertEqual(t, "planned changes", changes, []string{"update github credentials main (reserve_usage_percentage)"})
+	wantReserve(true, 20)
+	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+	wantReserve(true, 50)
+
+	// Without them, the credentials reserve nothing, which is garm's
+	// default.
+	cfg = desiredState()
+	changes = run{srv: srv, cfg: cfg}.ensure(t)
+	assertEqual(t, "changes", changes, []string{"update github credentials main (reserve_usage_enabled, reserve_usage_percentage)"})
+	wantReserve(false, 0)
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+	assertEqual(t, "exported credentials", exportedState(t, srv, cfg.Admin).GitHub.Credentials["main"].ReserveUsageEnabled, false)
+
+	// Garm holds either setting without the other, although nothing is
+	// reserved then, so that can be declared and exported as well.
+	for _, inert := range []config.Credentials{{ReserveUsageEnabled: true}, {ReserveUsagePercentage: 20}} {
+		creds := cfg.GitHub.Credentials["main"]
+		creds.ReserveUsageEnabled, creds.ReserveUsagePercentage = inert.ReserveUsageEnabled, inert.ReserveUsagePercentage
+		cfg.GitHub.Credentials["main"] = creds
+		run{srv: srv, cfg: cfg}.ensure(t)
+		wantReserve(inert.ReserveUsageEnabled, inert.ReserveUsagePercentage)
+		exported := exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported reserve", exported.GitHub.Credentials["main"].ReserveUsageEnabled, inert.ReserveUsageEnabled)
+		assertEqual(t, "exported percentage", exported.GitHub.Credentials["main"].ReserveUsagePercentage, inert.ReserveUsagePercentage)
+		assertEqual(t, "changes with the exported state", run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
+	}
+}
+
 func TestEnsureRejectsImmutableCredentialChanges(t *testing.T) {
 	tests := map[string]struct {
 		creds   config.Credentials

@@ -59,6 +59,8 @@ github:
       #   app_id: 1
       #   installation_id: 2
       #   private_key: { _secret: /run/secrets/github-app.pem }
+      reserve_usage_enabled: true # optional, requires garm v0.2.2
+      reserve_usage_percentage: 10
 
   repositories:
     owner/name:
@@ -165,6 +167,17 @@ v0.2.2.
 
 garm does not change the URLs of an endpoint that has credentials and cannot
 remove a CA bundle, so both are errors. Declare a new endpoint instead.
+
+### Credentials
+
+Credentials take `description`, `endpoint` and either `pat` or `app`. Their
+endpoint and the way they authenticate cannot be changed.
+
+With `reserve_usage_enabled`, garm keeps `reserve_usage_percentage` percent of
+the rate limit of GitHub credentials, at most 50, for removing runners: below
+that, it stops creating them until the limit resets. Nothing is reserved
+unless both are set, which garm does not point out. Both require garm v0.2.2
+and are not available for Gitea, which reports no rate limit.
 
 ### Pools
 

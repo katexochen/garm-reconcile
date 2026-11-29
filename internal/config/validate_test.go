@@ -256,6 +256,14 @@ func TestValidate(t *testing.T) {
 			change:  withCredentials(Credentials{Endpoint: "ghes", PAT: &PAT{OAuth2Token: "t"}}),
 			wantErr: `github.credentials.main.endpoint: endpoint "ghes" is not declared`,
 		},
+		"credentials reserving too much": {
+			change:  withCredentials(Credentials{Endpoint: "github.com", PAT: &PAT{OAuth2Token: "t"}, ReserveUsageEnabled: true, ReserveUsagePercentage: 51}),
+			wantErr: "github.credentials.main.reserve_usage_percentage: must be between 0 and 50",
+		},
+		"credentials reserving less than nothing": {
+			change:  withCredentials(Credentials{Endpoint: "github.com", PAT: &PAT{OAuth2Token: "t"}, ReserveUsagePercentage: -1}),
+			wantErr: "github.credentials.main.reserve_usage_percentage: must be between 0 and 50",
+		},
 		"GitHub endpoint without upload URL": {
 			change: func(c *Config) {
 				c.GitHub.Endpoints = map[string]Endpoint{"ghes": {APIBaseURL: "https://ghes/api/v3", BaseURL: "https://ghes"}}
@@ -295,6 +303,20 @@ func TestValidate(t *testing.T) {
 				c.Gitea.Credentials = map[string]Credentials{"main": {Endpoint: "local", App: &App{AppID: 1, InstallationID: 2, PrivateKey: "k"}}}
 			},
 			wantErr: "gitea.credentials.main.app: Gitea has no apps",
+		},
+		"Gitea credentials with a reserve": {
+			change: func(c *Config) {
+				c.Gitea.Endpoints = map[string]Endpoint{"local": {APIBaseURL: "http://gitea/api/v1", BaseURL: "http://gitea"}}
+				c.Gitea.Credentials = map[string]Credentials{"main": {Endpoint: "local", PAT: &PAT{OAuth2Token: "t"}, ReserveUsageEnabled: true}}
+			},
+			wantErr: "gitea.credentials.main: reserve_usage_enabled and reserve_usage_percentage must not be set, Gitea reports no rate limit",
+		},
+		"Gitea credentials with a reserved percentage": {
+			change: func(c *Config) {
+				c.Gitea.Endpoints = map[string]Endpoint{"local": {APIBaseURL: "http://gitea/api/v1", BaseURL: "http://gitea"}}
+				c.Gitea.Credentials = map[string]Credentials{"main": {Endpoint: "local", PAT: &PAT{OAuth2Token: "t"}, ReserveUsagePercentage: 10}}
+			},
+			wantErr: "gitea.credentials.main: reserve_usage_enabled and reserve_usage_percentage must not be set, Gitea reports no rate limit",
 		},
 		"Gitea enterprise": {
 			change:  func(c *Config) { c.Gitea.Enterprises = map[string]Entity{"corp": {}} },
@@ -381,5 +403,17 @@ func TestValidateReportsAllProblems(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Validate() = %v, want it to mention %s", err, want)
 		}
+	}
+}
+
+func TestValidateReportsGiteaReserveOnce(t *testing.T) {
+	cfg := validConfig()
+	cfg.Gitea.Endpoints = map[string]Endpoint{"local": {APIBaseURL: "http://gitea/api/v1", BaseURL: "http://gitea"}}
+	cfg.Gitea.Credentials = map[string]Credentials{"main": {
+		Endpoint: "local", PAT: &PAT{OAuth2Token: "t"}, ReserveUsageEnabled: true, ReserveUsagePercentage: 10,
+	}}
+	const want = "gitea.credentials.main: reserve_usage_enabled and reserve_usage_percentage must not be set, Gitea reports no rate limit"
+	if err := cfg.Validate(); err == nil || err.Error() != want {
+		t.Errorf("Validate() = %v, want %s", err, want)
 	}
 }

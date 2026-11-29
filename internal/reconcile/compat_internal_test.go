@@ -15,19 +15,67 @@
 package reconcile
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/katexochen/garm-reconcile/internal/config"
 )
 
+// populate sets v and everything in it to a value that is not zero. Maps
+// get one entry called "name".
+func populate(v reflect.Value) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString("x")
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Int, reflect.Int64:
+		v.SetInt(1)
+	case reflect.Uint, reflect.Uint8:
+		v.SetUint(1)
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		populate(v.Elem())
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		populate(v.Index(0))
+	case reflect.Map:
+		elem := reflect.New(v.Type().Elem()).Elem()
+		populate(elem)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(reflect.ValueOf("name"), elem)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			populate(v.Field(i))
+		}
+	default:
+		panic("populate does not know " + v.Kind().String())
+	}
+}
+
+// everything is a desired state that declares every setting there is.
+func everything() *config.Config {
+	cfg := &config.Config{}
+	populate(reflect.ValueOf(cfg).Elem())
+	return cfg
+}
+
+// RequirementsOfEverything returns the settings that require a release of
+// garm, sorted. It is here for the tests outside of the package.
+func RequirementsOfEverything() []string {
+	var settings []string
+	for _, required := range requirements(everything()) {
+		settings = append(settings, required.setting)
+	}
+	slices.Sort(settings)
+	return settings
+}
+
 // TestRequirementsAreOfSupportedReleases fails when a requirement is left
 // behind for a release that all supported ones provide.
 func TestRequirementsAreOfSupportedReleases(t *testing.T) {
-	cfg := &config.Config{GitHub: config.Forge{
-		Endpoints: map[string]config.Endpoint{"ghes": {ToolsMetadataURL: "https://ghes.example.com/releases"}},
-	}}
-	required := requirements(cfg)
+	required := requirements(everything())
 	if len(required) == 0 {
 		t.Fatal("the state has no requirements")
 	}

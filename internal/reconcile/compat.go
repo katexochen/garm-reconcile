@@ -90,12 +90,21 @@ type requirement struct {
 // reported as a change by every run.
 func requirements(cfg *config.Config) []requirement {
 	var required []requirement
+	require := func(since garm.Release, format string, args ...any) {
+		required = append(required, requirement{setting: fmt.Sprintf(format, args...), since: since})
+	}
 	for _, name := range sortedKeys(cfg.GitHub.Endpoints) {
 		if cfg.GitHub.Endpoints[name].ToolsMetadataURL != "" {
-			required = append(required, requirement{
-				setting: fmt.Sprintf("github.endpoints.%s.tools_metadata_url", name),
-				since:   releaseV022,
-			})
+			require(releaseV022, "github.endpoints.%s.tools_metadata_url", name)
+		}
+	}
+	for _, name := range sortedKeys(cfg.GitHub.Credentials) {
+		creds := cfg.GitHub.Credentials[name]
+		if creds.ReserveUsageEnabled {
+			require(releaseV022, "github.credentials.%s.reserve_usage_enabled", name)
+		}
+		if creds.ReserveUsagePercentage != 0 {
+			require(releaseV022, "github.credentials.%s.reserve_usage_percentage", name)
 		}
 	}
 	return required

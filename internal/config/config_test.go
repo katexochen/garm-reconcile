@@ -41,6 +41,8 @@ github:
       endpoint: github.com
       pat:
         oauth2_token: {_secret: /secrets/pat}
+      reserve_usage_enabled: true
+      reserve_usage_percentage: 10
   organizations:
     my-org:
       credentials_name: main
@@ -84,7 +86,10 @@ func TestParse(t *testing.T) {
 		},
 		GitHub: Forge{
 			Credentials: map[string]Credentials{
-				"main": {Endpoint: "github.com", PAT: &PAT{OAuth2Token: "ghp_token"}},
+				"main": {
+					Endpoint: "github.com", PAT: &PAT{OAuth2Token: "ghp_token"},
+					ReserveUsageEnabled: true, ReserveUsagePercentage: 10,
+				},
 			},
 			Organizations: map[string]Entity{
 				"my-org": {

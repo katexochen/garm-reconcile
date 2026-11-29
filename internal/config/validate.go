@@ -171,8 +171,12 @@ func validateNames[V any](p *problems, path string, declared map[string]V) {
 // GitHub.
 func (f Forge) validateGitea(p *problems) {
 	for _, name := range sortedKeys(f.Credentials) {
-		if f.Credentials[name].App != nil {
+		creds := f.Credentials[name]
+		if creds.App != nil {
 			p.addf("gitea.credentials.%s.app: Gitea has no apps, use pat", name)
+		}
+		if creds.ReserveUsageEnabled || creds.ReserveUsagePercentage != 0 {
+			p.addf("gitea.credentials.%s: reserve_usage_enabled and reserve_usage_percentage must not be set, Gitea reports no rate limit", name)
 		}
 	}
 	if len(f.Enterprises) > 0 {
@@ -223,6 +227,9 @@ func (c Credentials) validate(path string, p *problems) {
 		}
 	default:
 		p.addf("%s: one of pat or app must be set", path)
+	}
+	if c.ReserveUsagePercentage < 0 || c.ReserveUsagePercentage > params.MaxReserveUsagePercentage {
+		p.addf("%s.reserve_usage_percentage: must be between 0 and %d", path, params.MaxReserveUsagePercentage)
 	}
 }
 

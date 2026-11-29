@@ -136,6 +136,10 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 		} else {
 			declared.PAT = &config.PAT{}
 		}
+		if r.managesReserveUsage(f) {
+			declared.ReserveUsageEnabled = have.ReserveUsageEnabled
+			declared.ReserveUsagePercentage = have.ReserveUsagePercentage
+		}
 		f.cfg.Credentials[have.Name] = declared
 	}
 

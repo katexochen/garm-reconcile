@@ -222,7 +222,7 @@ func TestAgainstGarm(t *testing.T) {
 		}
 
 		// What garm has can be exported and is the desired state again.
-		for _, secret := range []string{"garm-admin-password", "github-main-token", "github-renamed-token", "gitea-main-token"} {
+		for _, secret := range []string{"garm-admin-password", "github-main-token", "github-renamed-token", "github-reserved-token", "gitea-main-token"} {
 			writeFile(t, credentials, secret, "ghp_0000000000000000000000000000000000\n")
 		}
 		writeFile(t, credentials, "garm-admin-password", "CbIhvLQTXCCfVROvLcJ2B7A85BGWbasV\n")
@@ -300,7 +300,23 @@ delete gitea credentials main
 delete gitea endpoint local
 `)
 
-	// Only garm v0.2.2 has a tools metadata URL for GitHub endpoints.
+	// What only garm v0.2.2 has is refused for the release before it.
+	parsed, err := garmclient.ParseVersion(version)
+	hasV022 := err == nil && parsed.Provides(garmclient.Release{Major: 0, Minor: 2, Patch: 2})
+	refused := func(settings ...string) {
+		t.Helper()
+		path := writeFile(t, t.TempDir(), "garm.yaml", state)
+		mustExecute(t, "validate", path)
+		for _, command := range []string{"plan", "apply"} {
+			_, _, err := execute(t, command, "-url", url, path)
+			for _, setting := range settings {
+				if want := setting + " requires garm v0.2.2, but "; err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s with garm %s = %v, want an error with %q", command, version, err, want)
+				}
+			}
+		}
+	}
+
 	change("github:\n", `github:
   endpoints:
     ghes:
@@ -309,23 +325,34 @@ delete gitea endpoint local
       upload_base_url: http://127.0.0.1:1/api/uploads
       tools_metadata_url: http://127.0.0.1:1/releases
 `)
-	parsed, err := garmclient.ParseVersion(version)
-	if err == nil && parsed.Provides(garmclient.Release{Major: 0, Minor: 2, Patch: 2}) {
+	if hasV022 {
 		reconcile(state, "create github endpoint ghes\n")
 		change("      tools_metadata_url: http://127.0.0.1:1/releases\n", "")
 		reconcile(state, "update github endpoint ghes (tools_metadata_url)\n")
 	} else {
-		path := writeFile(t, t.TempDir(), "garm.yaml", state)
-		mustExecute(t, "validate", path)
-		want := "github.endpoints.ghes.tools_metadata_url requires garm v0.2.2, but "
-		for _, command := range []string{"plan", "apply"} {
-			_, _, err := execute(t, command, "-url", url, path)
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("%s with garm %s = %v, want an error with %q", command, version, err, want)
-			}
-		}
+		refused("github.endpoints.ghes.tools_metadata_url")
 		change("      tools_metadata_url: http://127.0.0.1:1/releases\n", "")
 		reconcile(state, "create github endpoint ghes\n")
+	}
+
+	const reserve = "      reserve_usage_enabled: true\n      reserve_usage_percentage: 20\n"
+	change("    renamed:\n", "    renamed:\n"+reserve)
+	if hasV022 {
+		reconcile(state, "update github credentials renamed (reserve_usage_enabled, reserve_usage_percentage)\n")
+		change("      reserve_usage_percentage: 20\n", "      reserve_usage_percentage: 5\n")
+		reconcile(state, "update github credentials renamed (reserve_usage_percentage)\n")
+		change("      reserve_usage_enabled: true\n      reserve_usage_percentage: 5\n", "")
+		reconcile(state, "update github credentials renamed (reserve_usage_enabled, reserve_usage_percentage)\n")
+
+		const reserved = "    reserved:\n      endpoint: github.com\n      pat:\n        oauth2_token: {_secret: github-token}\n"
+		change("  credentials:\n", "  credentials:\n"+reserved+reserve)
+		reconcile(state, "create github credentials reserved\n")
+		change(reserved+reserve, "")
+		reconcile(state, "delete github credentials reserved\n")
+	} else {
+		refused("github.credentials.renamed.reserve_usage_enabled", "github.credentials.renamed.reserve_usage_percentage")
+		change(reserve, "")
+		reconcile(state, "")
 	}
 
 	// This controller is not configured to manage webhooks.

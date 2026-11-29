@@ -54,6 +54,10 @@ func (r *Reconciler) createCredentials(ctx context.Context, f *forge, name strin
 		Endpoint:    want.Endpoint,
 		AuthType:    authType(want),
 	}
+	if r.managesReserveUsage(f) {
+		create.ReserveUsageEnabled = want.ReserveUsageEnabled
+		create.ReserveUsagePercentage = want.ReserveUsagePercentage
+	}
 	if want.PAT != nil {
 		create.PAT = tokenParams(want.PAT)
 	} else {
@@ -85,8 +89,22 @@ func (r *Reconciler) updateCredentials(ctx context.Context, f *forge, name strin
 		app := appParams(want.App)
 		update.App = &app
 	}
+	var fields []string
 	if want.Description != have.Description {
-		r.opts.Report(Change{Action: Update, Kind: f.kind("credentials"), Name: name, Fields: []string{"description"}})
+		fields = append(fields, "description")
+	}
+	if r.managesReserveUsage(f) {
+		update.ReserveUsageEnabled = &want.ReserveUsageEnabled
+		update.ReserveUsagePercentage = &want.ReserveUsagePercentage
+		if want.ReserveUsageEnabled != have.ReserveUsageEnabled {
+			fields = append(fields, "reserve_usage_enabled")
+		}
+		if want.ReserveUsagePercentage != have.ReserveUsagePercentage {
+			fields = append(fields, "reserve_usage_percentage")
+		}
+	}
+	if len(fields) > 0 {
+		r.opts.Report(Change{Action: Update, Kind: f.kind("credentials"), Name: name, Fields: fields})
 	}
 	if r.opts.DryRun {
 		return nil
@@ -125,6 +143,14 @@ func (f *forge) declaresCredentials(name string) bool {
 		}
 	}
 	return false
+}
+
+// managesReserveUsage reports whether the share of the rate limit that the
+// credentials of a forge reserve is reconciled. GitHub credentials have one
+// since garm v0.2.2. On a controller that is not known to be of that
+// release, it cannot be declared and is left as it is.
+func (r *Reconciler) managesReserveUsage(f *forge) bool {
+	return f.typ == params.GithubEndpointType && r.release.provides(releaseV022)
 }
 
 func authType(c config.Credentials) params.ForgeAuthType {

@@ -93,6 +93,11 @@ type Credentials struct {
 	Endpoint    string `json:"endpoint"`
 	PAT         *PAT   `json:"pat,omitempty"`
 	App         *App   `json:"app,omitempty"`
+	// ReserveUsageEnabled keeps ReserveUsagePercentage percent of the rate
+	// limit of GitHub credentials for removing runners. Both need garm
+	// v0.2.2.
+	ReserveUsageEnabled    bool `json:"reserve_usage_enabled,omitempty"`
+	ReserveUsagePercentage int  `json:"reserve_usage_percentage,omitempty"`
 }
 
 // PAT is a personal access token.

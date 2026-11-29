@@ -500,6 +500,11 @@ func createCredentials(forge params.EndpointType) handler {
 			PAT: create.PAT,
 			App: create.App,
 		}
+		// Gitea reports no rate limit, garm ignores the reserve for it.
+		if forge == params.GithubEndpointType {
+			creds.ReserveUsageEnabled = create.ReserveUsageEnabled
+			creds.ReserveUsagePercentage = create.ReserveUsagePercentage
+		}
 		st.Credentials = append(st.Credentials, creds)
 		return creds.ForgeCredentials, nil
 	}
@@ -537,6 +542,10 @@ func updateCredentials(forge params.EndpointType) handler {
 		setPointer(&creds.Description, update.Description)
 		setPointer(&creds.PAT, update.PAT)
 		setPointer(&creds.App, update.App)
+		if forge == params.GithubEndpointType {
+			setPointer(&creds.ReserveUsageEnabled, update.ReserveUsageEnabled)
+			setPointer(&creds.ReserveUsagePercentage, update.ReserveUsagePercentage)
+		}
 		return creds.ForgeCredentials, nil
 	}
 }

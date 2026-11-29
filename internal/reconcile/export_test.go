@@ -95,6 +95,10 @@ func TestExportedStateChangesNothing(t *testing.T) {
 	org.Pools["specs"] = withSpecs
 	everything.GitHub.Organizations["my-org"] = org
 	everything.Controller.MinimumJobAgeBackoff = new(uint)
+	creds := everything.GitHub.Credentials["main"]
+	creds.ReserveUsageEnabled = true
+	creds.ReserveUsagePercentage = 10
+	everything.GitHub.Credentials["main"] = creds
 
 	tests := map[string]*config.Config{
 		"minimal":    desiredState(),
@@ -117,6 +121,8 @@ func TestExportedStateChangesNothing(t *testing.T) {
 			assertEqual(t, "github pools", len(exported.GitHub.Organizations["my-org"].Pools), len(cfg.GitHub.Organizations["my-org"].Pools))
 			assertEqual(t, "github scale sets", len(exported.GitHub.Organizations["my-org"].ScaleSets), len(cfg.GitHub.Organizations["my-org"].ScaleSets))
 			assertEqual(t, "github templates", exported.GitHub.Templates, cfg.GitHub.Templates)
+			assertEqual(t, "reserve", exported.GitHub.Credentials["main"].ReserveUsageEnabled, cfg.GitHub.Credentials["main"].ReserveUsageEnabled)
+			assertEqual(t, "reserved percentage", exported.GitHub.Credentials["main"].ReserveUsagePercentage, cfg.GitHub.Credentials["main"].ReserveUsagePercentage)
 			assertEqual(t, "gitea endpoints", exported.Gitea.Endpoints, cfg.Gitea.Endpoints)
 			assertEqual(t, "gitea repositories", len(exported.Gitea.Repositories), len(cfg.Gitea.Repositories))
 			assertEqual(t, "webhook", exported.GitHub.Organizations["my-org"].InstallWebhook, cfg.GitHub.Organizations["my-org"].InstallWebhook)

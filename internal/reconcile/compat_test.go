@@ -16,11 +16,14 @@ package reconcile_test
 
 import (
 	"context"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/katexochen/garm-reconcile/internal/config"
 	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
+	"github.com/katexochen/garm-reconcile/internal/reconcile"
 )
 
 func TestReleasesThatAreReconciled(t *testing.T) {
@@ -101,49 +104,106 @@ func withToolsMetadataURL() *config.Config {
 	return cfg
 }
 
+func withReserveUsage() *config.Config {
+	cfg := desiredState()
+	creds := cfg.GitHub.Credentials["main"]
+	creds.ReserveUsageEnabled = true
+	creds.ReserveUsagePercentage = 20
+	cfg.GitHub.Credentials["main"] = creds
+	return cfg
+}
+
+// settingsOfV022 are desired states with what garm has since v0.2.2, the
+// settings they declare of it, and whether the controller has these.
+var settingsOfV022 = []struct {
+	cfg      func() *config.Config
+	settings []string
+	applied  func(*garmtest.State) bool
+}{{
+	cfg:      withToolsMetadataURL,
+	settings: []string{"github.endpoints.ghes.tools_metadata_url"},
+	applied: func(st *garmtest.State) bool {
+		return st.Endpoints[1].ToolsMetadataURL == "https://ghes.example.com/releases"
+	},
+}, {
+	cfg:      withReserveUsage,
+	settings: []string{"github.credentials.main.reserve_usage_enabled", "github.credentials.main.reserve_usage_percentage"},
+	applied: func(st *garmtest.State) bool {
+		return st.Credentials[0].ReserveUsageEnabled && st.Credentials[0].ReserveUsagePercentage == 20
+	},
+}}
+
+// releasesWithoutV022 are versions of garm that are not known to be of
+// v0.2.2 or later.
+var releasesWithoutV022 = []string{"", "v0.0.0-unknown", "73e23fd3", "v0.2.2-rc1", "v0.2.1"}
+
+// A setting that requires a release and is not in settingsOfV022 is not in
+// the tests that go through them.
+func TestSettingsOfV022AreComplete(t *testing.T) {
+	name := regexp.MustCompile(`^(\w+\.\w+)\.[^.]+\.`)
+	var tested []string
+	for _, tt := range settingsOfV022 {
+		for _, setting := range tt.settings {
+			tested = append(tested, name.ReplaceAllString(setting, "$1.name."))
+		}
+	}
+	slices.Sort(tested)
+	assertEqual(t, "settings that require a release", tested, reconcile.RequirementsOfEverything())
+}
+
 func TestSettingOfTheLatestRelease(t *testing.T) {
 	for _, version := range []string{"v0.2.2", "v0.2.2-5-gabc1234", "v0.2.3-alpha1", "v0.3.0"} {
-		srv := garmtest.NewServer(t)
-		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
-		cfg := withToolsMetadataURL()
-		run{srv: srv, cfg: cfg}.ensure(t)
-		srv.State(func(st *garmtest.State) {
-			assertEqual(t, "tools metadata URL with garm "+version, st.Endpoints[1].ToolsMetadataURL, "https://ghes.example.com/releases")
-		})
-		assertEqual(t, "changes of the second run with garm "+version, run{srv: srv, cfg: cfg}.prune(t), nil)
+		for _, tt := range settingsOfV022 {
+			srv := garmtest.NewServer(t)
+			srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+			cfg := tt.cfg()
+			run{srv: srv, cfg: cfg}.ensure(t)
+			srv.State(func(st *garmtest.State) {
+				assertEqual(t, tt.settings[0]+" applied with garm "+version, tt.applied(st), true)
+			})
+			assertEqual(t, "changes of the second run with garm "+version, run{srv: srv, cfg: cfg}.prune(t), nil)
+		}
 	}
 }
 
 func TestSettingThatTheReleaseLacks(t *testing.T) {
-	const setting = "github.endpoints.ghes.tools_metadata_url requires garm v0.2.2, but "
-	for version, wantErr := range map[string]string{
-		"v0.2.1":            setting + "garm is v0.2.1",
-		"v0.2.1-3-gabc1234": setting + "garm is v0.2.1-3-gabc1234",
-		"v0.2.2-rc1":        setting + "garm is v0.2.2-rc1",
-		"":                  setting + "the version of garm could not be determined: garm does not report a version",
-		"v0.0.0-unknown":    setting + "the version of garm could not be determined: garm was built without a version",
-		"73e23fd3":          setting + `the version of garm could not be determined: "73e23fd3" is not a version`,
+	for version, problem := range map[string]string{
+		"v0.2.1":            "garm is v0.2.1",
+		"v0.2.1-3-gabc1234": "garm is v0.2.1-3-gabc1234",
+		"v0.2.2-rc1":        "garm is v0.2.2-rc1",
+		"":                  "the version of garm could not be determined: garm does not report a version",
+		"v0.0.0-unknown":    "the version of garm could not be determined: garm was built without a version",
+		"73e23fd3":          `the version of garm could not be determined: "73e23fd3" is not a version`,
 	} {
-		cfg := desiredState()
-		srv := initialized(t, cfg)
-		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
-
-		// The rest of what is declared differs from what garm has too.
-		cfg = withToolsMetadataURL()
-		cfg.Controller.WebhookURL = "http://garm/moved"
-		for _, dryRun := range []bool{true, false} {
-			rec, changes := run{srv: srv, cfg: cfg, dryRun: dryRun}.reconciler(t)
-			err := rec.Ensure(context.Background())
-			if err == nil || err.Error() != wantErr {
-				t.Errorf("Ensure() with garm %q = %v, want %s", version, err, wantErr)
+		for _, tt := range settingsOfV022 {
+			var wantErrs []string
+			for _, setting := range tt.settings {
+				wantErrs = append(wantErrs, setting+" requires garm v0.2.2, but "+problem)
 			}
-			assertEqual(t, "changes", *changes, nil)
-		}
-		assertEqual(t, "mutations", takeMutations(srv), nil)
+			wantErr := strings.Join(wantErrs, "\n")
 
-		// Without the setting, the same controller is reconciled.
-		cfg.GitHub.Endpoints = nil
-		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), []string{"update controller (webhook_url)"})
+			cfg := desiredState()
+			srv := initialized(t, cfg)
+			srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+
+			// The rest of what is declared differs from what garm has too.
+			cfg = tt.cfg()
+			cfg.Controller.WebhookURL = "http://garm/moved"
+			for _, dryRun := range []bool{true, false} {
+				rec, changes := run{srv: srv, cfg: cfg, dryRun: dryRun}.reconciler(t)
+				err := rec.Ensure(context.Background())
+				if err == nil || err.Error() != wantErr {
+					t.Errorf("Ensure() with garm %q = %v, want %s", version, err, wantErr)
+				}
+				assertEqual(t, "changes", *changes, nil)
+			}
+			assertEqual(t, "mutations", takeMutations(srv), nil)
+
+			// Without the setting, the same controller is reconciled.
+			cfg = desiredState()
+			cfg.Controller.WebhookURL = "http://garm/moved"
+			assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), []string{"update controller (webhook_url)"})
+		}
 	}
 }
 
@@ -152,7 +212,7 @@ func TestSettingThatTheReleaseLacks(t *testing.T) {
 // like everything the oldest supported release does not know.
 func TestSettingOfUnknownReleaseIsLeftAlone(t *testing.T) {
 	const byHand = "https://ghes.example.com/releases"
-	for _, version := range []string{"", "v0.0.0-unknown", "73e23fd3", "v0.2.2-rc1", "v0.2.1"} {
+	for _, version := range releasesWithoutV022 {
 		cfg := withToolsMetadataURL()
 		srv := initialized(t, cfg)
 		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
@@ -170,6 +230,30 @@ func TestSettingOfUnknownReleaseIsLeftAlone(t *testing.T) {
 		// The exported state does not declare what plan would refuse.
 		exported := exportedState(t, srv, cfg.Admin)
 		assertEqual(t, "exported endpoints with garm "+version, exported.GitHub.Endpoints, cfg.GitHub.Endpoints)
+		assertEqual(t, "changes with the exported state and garm "+version, run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
+	}
+}
+
+func TestReserveUsageOfUnknownReleaseIsLeftAlone(t *testing.T) {
+	for _, version := range releasesWithoutV022 {
+		cfg := withReserveUsage()
+		srv := initialized(t, cfg)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		cfg = desiredState()
+		creds := cfg.GitHub.Credentials["main"]
+		creds.Description = "changed"
+		cfg.GitHub.Credentials["main"] = creds
+
+		want := []string{"update github credentials main (description)"}
+		assertEqual(t, "changes with garm "+version, run{srv: srv, cfg: cfg}.ensure(t), want)
+		srv.State(func(st *garmtest.State) {
+			assertEqual(t, "reserve with garm "+version, st.Credentials[0].ReserveUsageEnabled, true)
+			assertEqual(t, "reserved percentage with garm "+version, st.Credentials[0].ReserveUsagePercentage, 20)
+		})
+
+		exported := exportedState(t, srv, cfg.Admin)
+		creds.PAT = exported.GitHub.Credentials["main"].PAT
+		assertEqual(t, "exported credentials with garm "+version, exported.GitHub.Credentials["main"], creds)
 		assertEqual(t, "changes with the exported state and garm "+version, run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
 	}
 }
