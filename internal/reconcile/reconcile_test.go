@@ -667,6 +667,53 @@ func TestAgentReleasesOfController(t *testing.T) {
 	}
 }
 
+func TestCABundleOfController(t *testing.T) {
+	first, second := garmtest.Certificate(t), garmtest.Certificate(t)
+	for _, version := range []string{"v0.2.1", "v0.2.2", ""} {
+		cfg := desiredState()
+		// Garm only keeps the certificates, each of them once.
+		cfg.Controller.CACertBundle = "the first\n" + first + "\n" + first
+		srv := garmtest.NewServer(t)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		run{srv: srv, cfg: cfg}.ensure(t)
+		wantBundle := func(want string) {
+			t.Helper()
+			srv.State(func(st *garmtest.State) {
+				assertEqual(t, "CA bundle with garm "+version, string(st.Controller.CACertBundle), want)
+			})
+		}
+		wantBundle(first)
+		assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		exported := exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported CA bundle", exported.Controller.CACertBundle, first)
+		assertEqual(t, "changes with the exported state", run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
+
+		cfg.Controller.CACertBundle = first + second
+		changes := run{srv: srv, cfg: cfg, dryRun: true}.ensure(t)
+		assertEqual(t, "planned changes", changes, []string{"update controller (ca_cert_bundle)"})
+		wantBundle(first)
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+		wantBundle(first + second)
+
+		cfg.Controller.CACertBundle = ""
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+		wantBundle("")
+		assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		assertEqual(t, "exported CA bundle", exportedState(t, srv, cfg.Admin).Controller.CACertBundle, "")
+
+		// A bundle that garm should not have is replaced and removed like
+		// any other.
+		for _, broken := range []string{"not PEM", "-----BEGIN CERTIFICATE-----\nZ2FybQ==\n-----END CERTIFICATE-----\n"} {
+			for _, declared := range []string{first, ""} {
+				srv.State(func(st *garmtest.State) { st.Controller.CACertBundle = []byte(broken) })
+				cfg.Controller.CACertBundle = declared
+				assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+				wantBundle(declared)
+			}
+		}
+	}
+}
+
 func TestEnsureMatchesEntitiesByEndpoint(t *testing.T) {
 	cfg := desiredState()
 	srv := initialized(t, cfg)

@@ -70,6 +70,9 @@ type Controller struct {
 	// EnableAgentToolsSync makes garm download the release of garm-agent
 	// it uses.
 	EnableAgentToolsSync bool `json:"enable_agent_tools_sync,omitempty"`
+	// CACertBundle holds the PEM encoded certificates that runners
+	// verify the certificate of garm with.
+	CACertBundle string `json:"ca_cert_bundle,omitempty"`
 }
 
 // Forge is everything declared for one forge type.

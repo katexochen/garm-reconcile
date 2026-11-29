@@ -23,6 +23,8 @@ import (
 	"testing"
 
 	"github.com/cloudbase/garm/params"
+
+	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
 )
 
 const validYAML = `
@@ -74,8 +76,10 @@ func staticSecrets(secrets map[string]string) SecretReader {
 }
 
 func TestParse(t *testing.T) {
-	secrets := staticSecrets(map[string]string{"/secrets/admin": "hunter2", "/secrets/pat": "ghp_token"})
-	got, err := Parse([]byte(validYAML), secrets)
+	bundle := garmtest.Certificate(t)
+	secrets := staticSecrets(map[string]string{"/secrets/admin": "hunter2", "/secrets/pat": "ghp_token", "/secrets/ca": bundle})
+	doc := strings.Replace(validYAML, "controller:\n", "controller:\n  ca_cert_bundle: {_secret: /secrets/ca}\n", 1)
+	got, err := Parse([]byte(doc), secrets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +96,7 @@ func TestParse(t *testing.T) {
 			AllowInsecureGARMAgent: true,
 			GARMAgentReleasesURL:   "https://mirror.example.com/releases",
 			EnableAgentToolsSync:   true,
+			CACertBundle:           bundle,
 		},
 		GitHub: Forge{
 			Credentials: map[string]Credentials{

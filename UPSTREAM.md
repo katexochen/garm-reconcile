@@ -114,6 +114,10 @@ upstream. Where a change lands, the workaround named with it can go.
 
 ## Validation
 
+- **A CA bundle without certificates is accepted.** `SanitizeCABundle`
+  returns nothing for text that is not PEM, which `UpdateController` takes
+  for no bundle: it answers with success and keeps the one it has.
+  Workaround: `Controller.validate` rejects such a bundle.
 - **`CreatePoolParams.Validate` is incomplete.** The checks of the OS type,
   the architecture and the provider live in `runner.appendTagsToCreatePoolParams`.
   Moving the first two into `Validate` would let clients reuse them.

@@ -155,6 +155,9 @@ that lists no releases, which `validate` and `plan` cannot tell. A new URL is
 therefore set first and reported as a change of its own. With
 `enable_agent_tools_sync`, garm downloads the release it uses.
 
+`ca_cert_bundle` holds the certificates that runners verify the certificate of
+garm with. Without it, a bundle that garm has is removed.
+
 ### Webhooks
 
 With `install_webhook`, garm installs its webhook in the repository or
@@ -335,9 +338,12 @@ setting, it is reset to garm's default wherever it is not declared, so run
 `plan` after updating it. The release notes list these settings. The latest of
 them are settings of the [controller](#controller), like
 `garm_agent_releases_url` and `enable_agent_tools_sync`, and of GitHub
-[credentials](#credentials): on garm v0.2.2, credentials lose the rate limit
-they reserve unless they declare `reserve_usage_enabled` and
-`reserve_usage_percentage`.
+[credentials](#credentials). Of these:
+
+- Removing the CA bundle keeps new runners from trusting garm, as every
+  runner is handed the bundle when it is set up.
+- On garm v0.2.2, GitHub credentials lose the rate limit they reserve unless
+  they declare `reserve_usage_enabled` and `reserve_usage_percentage`.
 
 ## systemd
 

@@ -80,6 +80,7 @@ func Export(ctx context.Context, client *garm.Client, username string) (*config.
 		WebhookURL:           info.WebhookURL,
 		MinimumJobAgeBackoff: &info.MinimumJobAgeBackoff,
 		EnableAgentToolsSync: info.SyncGARMAgentTools,
+		CACertBundle:         string(info.CACertBundle),
 	}
 	if info.GARMAgentReleasesURL != appdefaults.GARMAgentDefaultReleasesURL {
 		cfg.Controller.GARMAgentReleasesURL = info.GARMAgentReleasesURL

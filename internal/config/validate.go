@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
+	commonutil "github.com/cloudbase/garm-provider-common/util"
 	"github.com/cloudbase/garm/params"
 )
 
@@ -73,6 +74,17 @@ func (c Controller) validate(p *problems) {
 	validateURL(p, "controller.agent_url", c.AgentURL, true)
 	validateURL(p, "controller.webhook_url", c.WebhookURL, true)
 	validateURL(p, "controller.garm_agent_releases_url", c.GARMAgentReleasesURL, false)
+	if c.CACertBundle != "" {
+		// Garm drops what is not a certificate without complaint, and
+		// keeps the bundle it has if nothing is left.
+		bundle, err := commonutil.SanitizeCABundle([]byte(c.CACertBundle))
+		switch {
+		case err != nil:
+			p.addf("controller.ca_cert_bundle: %w", err)
+		case len(bundle) == 0:
+			p.addf("controller.ca_cert_bundle: holds no PEM encoded certificate")
+		}
+	}
 	// Garm ignores the space around a version.
 	if params.ValidateGARMAgentVersion(strings.TrimSpace(c.GARMAgentVersion)) != nil {
 		p.addf("controller.garm_agent_version: %q is neither %s nor a version like v1.2.3", c.GARMAgentVersion, params.GARMAgentLatestVersion)

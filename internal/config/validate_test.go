@@ -19,6 +19,8 @@ import (
 	"testing"
 
 	"github.com/cloudbase/garm/params"
+
+	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
 )
 
 func validConfig() *Config {
@@ -94,6 +96,13 @@ func TestValidate(t *testing.T) {
 		cfg.Controller.GARMAgentVersion = version
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("agent version %q rejected: %v", version, err)
+		}
+	}
+	if cfg := validConfig(); true {
+		// A secret is read without its trailing newline.
+		cfg.Controller.CACertBundle = strings.TrimSpace(garmtest.Certificate(t))
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("CA bundle rejected: %v", err)
 		}
 	}
 	withCredentials := func(creds Credentials) func(*Config) {
@@ -262,6 +271,16 @@ func TestValidate(t *testing.T) {
 		"credentials for undeclared endpoint": {
 			change:  withCredentials(Credentials{Endpoint: "ghes", PAT: &PAT{OAuth2Token: "t"}}),
 			wantErr: `github.credentials.main.endpoint: endpoint "ghes" is not declared`,
+		},
+		"CA bundle without certificate": {
+			change:  func(c *Config) { c.Controller.CACertBundle = "/etc/ssl/certs/ca.pem" },
+			wantErr: "controller.ca_cert_bundle: holds no PEM encoded certificate",
+		},
+		"CA bundle with a certificate that is none": {
+			change: func(c *Config) {
+				c.Controller.CACertBundle = "-----BEGIN CERTIFICATE-----\nZ2FybQ==\n-----END CERTIFICATE-----\n"
+			},
+			wantErr: "controller.ca_cert_bundle: invalid certificate in PEM bundle",
 		},
 		"releases URL that is none": {
 			change:  func(c *Config) { c.Controller.GARMAgentReleasesURL = "releases.json" },

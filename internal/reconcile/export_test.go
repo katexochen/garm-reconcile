@@ -99,6 +99,7 @@ func TestExportedStateChangesNothing(t *testing.T) {
 	everything.Controller.AllowInsecureGARMAgent = true
 	everything.Controller.GARMAgentReleasesURL = "https://mirror.example.com/releases"
 	everything.Controller.EnableAgentToolsSync = true
+	everything.Controller.CACertBundle = garmtest.Certificate(t)
 	creds := everything.GitHub.Credentials["main"]
 	creds.ReserveUsageEnabled = true
 	creds.ReserveUsagePercentage = 10
@@ -127,6 +128,7 @@ func TestExportedStateChangesNothing(t *testing.T) {
 			assertEqual(t, "agent version", exported.Controller.GARMAgentVersion, cfg.Controller.GARMAgentVersion)
 			assertEqual(t, "releases URL", exported.Controller.GARMAgentReleasesURL, cfg.Controller.GARMAgentReleasesURL)
 			assertEqual(t, "tools sync", exported.Controller.EnableAgentToolsSync, cfg.Controller.EnableAgentToolsSync)
+			assertEqual(t, "CA bundle", exported.Controller.CACertBundle, cfg.Controller.CACertBundle)
 			assertEqual(t, "insecure agent", exported.Controller.AllowInsecureGARMAgent, cfg.Controller.AllowInsecureGARMAgent)
 			assertEqual(t, "github templates", exported.GitHub.Templates, cfg.GitHub.Templates)
 			assertEqual(t, "reserve", exported.GitHub.Credentials["main"].ReserveUsageEnabled, cfg.GitHub.Credentials["main"].ReserveUsageEnabled)

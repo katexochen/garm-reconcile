@@ -30,6 +30,7 @@ import (
 	"testing"
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
+	commonutil "github.com/cloudbase/garm-provider-common/util"
 	apiparams "github.com/cloudbase/garm/apiserver/params"
 	"github.com/cloudbase/garm/params"
 	"github.com/cloudbase/garm/util/appdefaults"
@@ -338,6 +339,12 @@ func (st *State) updateController(r *http.Request) (any, error) {
 	if err := update.Validate(); err != nil {
 		return nil, badRequest("%v", err)
 	}
+	// Garm keeps the certificates of a bundle and drops the rest, and the
+	// bundle it has if that leaves nothing.
+	bundle, err := commonutil.SanitizeCABundle(update.CACertBundle)
+	if err != nil {
+		return nil, badRequest("failed to sanitize CA bundle: %v", err)
+	}
 	// Garm v0.2.2 changes nothing if it refuses the URL.
 	if releasesURL := update.GARMAgentReleasesURL; releasesURL != nil && *releasesURL != "" && st.isV022() {
 		st.FetchedReleasesURLs = append(st.FetchedReleasesURLs, *releasesURL)
@@ -360,6 +367,12 @@ func (st *State) updateController(r *http.Request) (any, error) {
 		if *releasesURL == "" {
 			st.Controller.GARMAgentReleasesURL = appdefaults.GARMAgentDefaultReleasesURL
 		}
+	}
+	if len(bundle) > 0 {
+		st.Controller.CACertBundle = bundle
+	}
+	if update.ClearCACertBundle != nil && *update.ClearCACertBundle {
+		st.Controller.CACertBundle = nil
 	}
 	setPointer(&st.Controller.SyncGARMAgentTools, update.SyncGARMAgentTools)
 	setPointer(&st.Controller.MinimumJobAgeBackoff, update.MinimumJobAgeBackoff)

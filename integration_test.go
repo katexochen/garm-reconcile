@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	garmclient "github.com/katexochen/garm-reconcile/internal/garm"
+	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
 )
 
 // providerScript is an external provider without a backend. Garm requires
@@ -395,6 +396,12 @@ delete gitea endpoint local
 	reconcile(state, "update controller (enable_agent_tools_sync)\n")
 	change("  garm_agent_releases_url: "+releases.URL+"\n", "")
 	reconcile(state, "update controller (garm_agent_releases_url)\n")
+
+	bundle := "  ca_cert_bundle: |\n    " + strings.ReplaceAll(garmtest.Certificate(t), "\n", "\n    ") + "\n"
+	change("controller:\n", "controller:\n"+bundle)
+	reconcile(state, "update controller (ca_cert_bundle)\n")
+	change(bundle, "")
+	reconcile(state, "update controller (ca_cert_bundle)\n")
 
 	// This controller is not configured to manage webhooks.
 	change("    my-org:\n", "    my-org:\n      install_webhook: true\n")

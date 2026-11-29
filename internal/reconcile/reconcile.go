@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	commonutil "github.com/cloudbase/garm-provider-common/util"
 	"github.com/cloudbase/garm/params"
 	"github.com/cloudbase/garm/util/appdefaults"
 
@@ -317,6 +318,14 @@ func (r *Reconciler) ensureController(ctx context.Context, info params.Controlle
 	if want.AgentURL != info.AgentURL {
 		fields = append(fields, "agent_url")
 	}
+	if caBundle([]byte(want.CACertBundle)) != caBundle(info.CACertBundle) {
+		if want.CACertBundle == "" {
+			update.ClearCACertBundle = new(true)
+		} else {
+			update.CACertBundle = []byte(want.CACertBundle)
+		}
+		fields = append(fields, "ca_cert_bundle")
+	}
 	if want.CallbackURL != info.CallbackURL {
 		fields = append(fields, "callback_url")
 	}
@@ -371,6 +380,17 @@ func (r *Reconciler) ensureController(ctx context.Context, info params.Controlle
 // as they are.
 func (r *Reconciler) managesAgentSettings() bool {
 	return r.release.provides(releaseV022)
+}
+
+// caBundle returns a CA bundle the way garm stores the one of the
+// controller: its certificates, each of them once, without what is around
+// them. A bundle that garm would not store is returned as it is, so that
+// it differs from every bundle that can be declared, and from none.
+func caBundle(bundle []byte) string {
+	if sanitized, err := commonutil.SanitizeCABundle(bundle); err == nil && len(sanitized) > 0 {
+		return string(sanitized)
+	}
+	return string(bundle)
 }
 
 // agentReleasesURL returns where garm looks for the releases of garm-agent,
