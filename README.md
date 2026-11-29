@@ -134,7 +134,8 @@ Entities take `credentials_name`, `webhook_secret`, `pool_balancer_type`,
 generated when an entity is created without one.
 
 Pools take the fields of garm's request to create a pool, except for
-`runner_prefix` and `template_id`.
+`runner_prefix`, `template_id` and `proxy_id`. Proxies are not managed: the
+proxy of a pool or scale set is left as it is.
 
 ### Webhooks
 
@@ -177,8 +178,8 @@ new pool, and the existing one is deleted by `-prune`.
 ### Scale sets
 
 Scale sets take the fields of garm's request to create a scale set, except for
-`name`, which is the name they are declared under, and `scale_set_id`. Like
-pools, they name their template in `template`.
+`name`, which is the name they are declared under, `scale_set_id` and
+`proxy_id`. Like pools, they name their template in `template`.
 
 garm cannot change `provider_name`, `labels` and `disable_update` of a scale
 set. Changing them is an error. Declare the scale set under another name

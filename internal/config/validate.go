@@ -267,6 +267,7 @@ func (f Forge) validateEntity(path string, e Entity, p *problems) {
 		if err := pool.Validate(); err != nil {
 			p.addf("%s: %w", poolPath, err)
 		}
+		validateNoProxy(p, poolPath, pool.ProxyID)
 		validateOSType(p, poolPath, pool.OSType)
 		f.validateTemplateRef(p, poolPath, pool.Template, pool.TemplateID, pool.OSType)
 		validateOSArch(p, poolPath, pool.OSArch)
@@ -294,6 +295,7 @@ func (f Forge) validateScaleSets(path string, e Entity, p *problems) {
 		if err := set.Validate(); err != nil {
 			p.addf("%s: %w", setPath, err)
 		}
+		validateNoProxy(p, setPath, set.ProxyID)
 		validateOSType(p, setPath, set.OSType)
 		validateOSArch(p, setPath, set.OSArch)
 		f.validateTemplateRef(p, setPath, set.Template, set.TemplateID, set.OSType)
@@ -305,6 +307,14 @@ func validateOSArch(p *problems, path string, arch commonparams.OSArch) {
 	case commonparams.Amd64, commonparams.Arm64, commonparams.Arm:
 	default:
 		p.addf("%s.os_arch: must be amd64, arm64 or arm", path)
+	}
+}
+
+// validateNoProxy rejects the proxy of a pool or scale set at path. Proxies
+// are not managed, and the ID garm takes for one cannot be declared.
+func validateNoProxy(p *problems, path string, id *uint) {
+	if id != nil {
+		p.addf("%s.proxy_id: must not be set, proxies are not managed yet", path)
 	}
 }
 

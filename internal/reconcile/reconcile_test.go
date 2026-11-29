@@ -532,6 +532,8 @@ func populatedPool(t *testing.T, seed uint) params.CreatePoolParams {
 		}
 	}
 	spec.ProviderName = "incus"
+	// Proxies are not managed.
+	spec.ProxyID = nil
 	spec.OSType = []commonparams.OSType{commonparams.Linux, commonparams.Windows}[seed%2]
 	spec.OSArch = []commonparams.OSArch{commonparams.Amd64, commonparams.Arm64}[seed%2]
 	return spec
@@ -550,7 +552,7 @@ func TestEnsureCoversAllPoolFields(t *testing.T) {
 	cfg.GitHub.Organizations["my-org"].Pools["coco"] = config.Pool{CreatePoolParams: populatedPool(t, 2)}
 	fields := jsonNames(reflect.TypeFor[params.CreatePoolParams]())
 	fields = slices.DeleteFunc(fields, func(name string) bool {
-		return name == "runner_prefix" || name == "provider_name"
+		return slices.Contains([]string{"runner_prefix", "provider_name", "proxy_id"}, name)
 	})
 	slices.Sort(fields)
 	changes = run{srv: srv, cfg: cfg}.ensure(t)

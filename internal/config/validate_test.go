@@ -201,6 +201,10 @@ func TestValidate(t *testing.T) {
 			change:  withPool("coco", func(p *Pool) { id := uint(1); p.TemplateID = &id }),
 			wantErr: "github.organizations.my-org.pools.coco.template_id: must not be set",
 		},
+		"pool with proxy": {
+			change:  withPool("coco", func(p *Pool) { id := uint(1); p.ProxyID = &id }),
+			wantErr: "github.organizations.my-org.pools.coco.proxy_id: must not be set, proxies are not managed yet",
+		},
 		"pool with template for another OS": {
 			change: func(c *Config) {
 				c.GitHub.Templates = map[string]Template{"win": {OSType: "windows", Data: "#ps1"}}
@@ -231,6 +235,10 @@ func TestValidate(t *testing.T) {
 		"scale set with template ID": {
 			change:  withScaleSet(func(s *ScaleSet) { id := uint(1); s.TemplateID = &id }),
 			wantErr: "github.organizations.my-org.scale_sets.coco-set.template_id: must not be set",
+		},
+		"scale set with proxy": {
+			change:  withScaleSet(func(s *ScaleSet) { id := uint(1); s.ProxyID = &id }),
+			wantErr: "github.organizations.my-org.scale_sets.coco-set.proxy_id: must not be set, proxies are not managed yet",
 		},
 		"scale set without architecture": {
 			change:  withScaleSet(func(s *ScaleSet) { s.OSArch = "" }),

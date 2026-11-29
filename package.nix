@@ -33,7 +33,7 @@ buildGoModule {
     ];
   };
 
-  vendorHash = "sha256-BSVasuE8ugpdKkNoLoQ+f0dtTBon0IKtRIp9Ua0Geto=";
+  vendorHash = "sha256-SY6weuvUMpeu00vs0yDFnh+RiP9Ob2/yr+VbTf1iFk0=";
 
   # The tests reconcile a garm controller.
   nativeCheckInputs = [ garm ];

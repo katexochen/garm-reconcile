@@ -912,6 +912,7 @@ func (st *State) updatePool(r *http.Request) (any, error) {
 	setPointer(&pool.EnableShell, update.EnableShell)
 	setPointer(&pool.GitHubRunnerGroup, update.GitHubRunnerGroup)
 	setPointer(&pool.Priority, update.Priority)
+	setPointer(&pool.ProxyID, update.ProxyID)
 	if update.TemplateID != nil {
 		template := st.templateByID(formatID(*update.TemplateID))
 		if template == nil {
@@ -1142,6 +1143,7 @@ func (st *State) updateScaleSet(r *http.Request) (any, error) {
 	setPointer(&set.RunnerBootstrapTimeout, update.RunnerBootstrapTimeout)
 	setPointer(&set.EnableShell, update.EnableShell)
 	setPointer(&set.GitHubRunnerGroup, update.GitHubRunnerGroup)
+	setPointer(&set.ProxyID, update.ProxyID)
 	if update.ExtraSpecs != nil {
 		set.ExtraSpecs = update.ExtraSpecs
 	}
