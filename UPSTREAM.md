@@ -17,10 +17,14 @@ upstream. Where a change lands, the workaround named with it can go.
 
 - **Listed pools are incomplete.** `GET /pools` and `GET /{entity}/{id}/pools`
   leave out `extra_specs` (`Omit("extra_specs")` in `database/sql/pools.go`).
-  Against a real controller they also returned no `runner_bootstrap_timeout`
-  and no `template_name`. They do not load the proxy either, so `proxy_name`
-  is empty next to a `proxy_id`. Reconciling needs one `GET /pools/{id}` per
-  pool because of it. A query parameter to list complete pools would do.
+  They do not load the template and the proxy either, so `template_name` and
+  `proxy_name` are empty next to a `template_id` and a `proxy_id`. Reconciling
+  needs one `GET /pools/{id}` per pool for the extra specs. A query parameter
+  to list complete pools would do.
+- **Pools of organizations and enterprises get no default bootstrap
+  timeout.** `CreateOrgPool` and `CreateEnterprisePool` in `runner/` set it
+  in the request after copying that, so garm stores none and lists none.
+  `GET /pools/{id}` reports the default in its place.
 - **Secrets cannot be compared.** Tokens, app keys and webhook secrets are
   never returned, which is right, but nothing tells whether a stored secret is
   the declared one. A fingerprint in the response would allow sending secrets

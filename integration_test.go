@@ -27,6 +27,7 @@ import (
 	"testing"
 
 	"github.com/cloudbase/garm/params"
+	"github.com/cloudbase/garm/util/appdefaults"
 
 	garmclient "github.com/katexochen/garm-reconcile/internal/garm"
 	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
@@ -481,6 +482,37 @@ delete gitea endpoint local
 	if err := client.Login(t.Context(), "admin", adminPassword); err != nil {
 		t.Fatal(err)
 	}
+
+	// Listed pools lack their extra specs and the name of their template,
+	// like in the fake of the unit tests. They have the bootstrap timeout
+	// garm stored, which is none for a pool of an organization that was
+	// created without one: garm reports its default only for a single pool.
+	orgs, err := client.ListEntities(t.Context(), garmclient.Organization)
+	if err != nil || len(orgs) != 1 {
+		t.Fatalf("ListEntities() = %v, %v, want my-org", orgs, err)
+	}
+	orgPools, err := client.ListEntityPools(t.Context(), garmclient.Organization, orgs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allPools, err := client.ListPools(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range slices.Concat(orgPools, allPools) {
+		pool, err := client.GetPool(t.Context(), listed.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		timeout := listed.RunnerBootstrapTimeout
+		if timeout == 0 {
+			timeout = appdefaults.DefaultRunnerBootstrapTimeout
+		}
+		if listed.ExtraSpecs != nil || listed.TemplateName != "" || pool.TemplateName == "" || timeout != pool.RunnerBootstrapTimeout {
+			t.Errorf("listed pool %+v, want the pool %+v without extra specs and template name", listed, pool)
+		}
+	}
+
 	shipped, err := client.ListTemplates(t.Context())
 	if err != nil {
 		t.Fatal(err)

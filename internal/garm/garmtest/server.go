@@ -1007,7 +1007,6 @@ func listEntityPools(kind garm.EntityKind) handler {
 		for _, p := range st.entityPools(entity) {
 			listed := *p
 			listed.ExtraSpecs = nil
-			listed.RunnerBootstrapTimeout = 0
 			listed.TemplateName = ""
 			listed.ProxyName = ""
 			pools = append(pools, listed)
@@ -1076,7 +1075,9 @@ func createEntityPool(kind garm.EntityKind) handler {
 		for _, tag := range create.Tags {
 			pool.Tags = append(pool.Tags, params.Tag{ID: tag, Name: tag})
 		}
-		if pool.RunnerBootstrapTimeout == 0 {
+		// Garm stores its default only for the pools of repositories. For
+		// the others, it sets it in the request after it copied that.
+		if pool.RunnerBootstrapTimeout == 0 && kind == garm.Repository {
 			pool.RunnerBootstrapTimeout = appdefaults.DefaultRunnerBootstrapTimeout
 		}
 		// Without a template, garm picks the one it ships for the OS.
@@ -1121,12 +1122,16 @@ func (st *State) poolByID(r *http.Request) *params.Pool {
 	return nil
 }
 
+// getPool returns a pool with garm's default in place of a bootstrap
+// timeout it did not store, like garm does, unlike its listings.
 func (st *State) getPool(r *http.Request) (any, error) {
 	pool := st.poolByID(r)
 	if pool == nil {
 		return nil, notFound()
 	}
-	return *pool, nil
+	got := *pool
+	got.RunnerBootstrapTimeout = got.RunnerTimeout()
+	return got, nil
 }
 
 // updatePool applies an update the way garm does: zero values of fields

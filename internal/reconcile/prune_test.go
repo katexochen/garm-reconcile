@@ -255,9 +255,10 @@ func TestEnsureIgnoresHowGarmStoresPools(t *testing.T) {
 	srv := initialized(t, cfg)
 	srv.State(func(st *garmtest.State) {
 		coco, plain := st.Pools[0], st.Pools[1]
-		// Garm picked a bootstrap timeout and a template on its own.
-		if coco.RunnerBootstrapTimeout == 0 || coco.TemplateID == 0 {
-			t.Fatalf("pool = %+v, want defaults for the bootstrap timeout and template", coco)
+		// Garm picked a template on its own, and stored no bootstrap
+		// timeout for the pool of an organization: it reports its default.
+		if coco.RunnerBootstrapTimeout != 0 || coco.TemplateID == 0 {
+			t.Fatalf("pool = %+v, want a default template and no bootstrap timeout", coco)
 		}
 		coco.ExtraSpecs = []byte(`{"extra_packages": ["jq"], "disable_updates": true}`)
 		// Garm keeps the spelling a tag was first created with.

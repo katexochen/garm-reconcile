@@ -261,15 +261,22 @@ func testPools(t *testing.T, client *garm.Client, srv *garmtest.Server, kind gar
 	if len(pools) != 1 || pools[0].Prefix != "coco" || pools[0].ProviderName != "incus" {
 		t.Fatalf("ListEntityPools() = %+v, want the created pool", pools)
 	}
-	if pools[0].ExtraSpecs != nil {
-		t.Errorf("listed pool has extra specs %s, which garm leaves out", pools[0].ExtraSpecs)
+	// Garm stores its default bootstrap timeout only for the pools of
+	// repositories, and lists what it stored.
+	var listedTimeout uint
+	if kind == garm.Repository {
+		listedTimeout = 20
+	}
+	if pools[0].ExtraSpecs != nil || pools[0].TemplateName != "" || pools[0].RunnerBootstrapTimeout != listedTimeout {
+		t.Errorf("ListEntityPools() = %+v, want the pool with the bootstrap timeout %d and without extra specs and template name, like garm lists it",
+			pools[0], listedTimeout)
 	}
 	pool, err := client.GetPool(ctx, pools[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(pool.ExtraSpecs) != `{"disable_updates":true}` {
-		t.Errorf("GetPool() returned the extra specs %s, want the created ones", pool.ExtraSpecs)
+	if string(pool.ExtraSpecs) != `{"disable_updates":true}` || pool.TemplateName == "" || pool.RunnerBootstrapTimeout != 20 {
+		t.Errorf("GetPool() = %+v, want the created extra specs, the name of the template and the default bootstrap timeout", pool)
 	}
 
 	if err := client.DeleteEntity(ctx, kind, entityID); !garm.IsBadRequest(err) {
