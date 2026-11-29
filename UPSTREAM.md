@@ -31,11 +31,6 @@ upstream. Where a change lands, the workaround named with it can go.
 
 ## Updating state
 
-- **Extra specs are compared byte by byte.** `updatePool` bumps the generation
-  of a pool, which recreates its runners, when the JSON it receives is not
-  byte-identical to the stored one. Comparing the content would make updates
-  safe to repeat. Workaround: `poolUpdate` only sends extra specs that differ
-  in content.
 - **Some values cannot be reset.** An update cannot remove the CA bundle of
   an endpoint or the `webhook_url` of the controller, and cannot return
   `runner_bootstrap_timeout`, `minimum_job_age_backoff` or
