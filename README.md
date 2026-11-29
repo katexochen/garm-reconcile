@@ -148,6 +148,13 @@ also falls back to when it does not find the declared one.
 `allow_insecure_garm_agent` makes the agents connect to garm without TLS,
 which sends their token in plain text. Both require garm v0.2.2.
 
+`garm_agent_releases_url` is where garm finds these releases, in the format of
+the GitHub releases API. Without it, garm uses the releases of
+cloudbase/garm-agent on GitHub. garm v0.2.2 fetches a new URL and refuses one
+that lists no releases, which `validate` and `plan` cannot tell. A new URL is
+therefore set first and reported as a change of its own. With
+`enable_agent_tools_sync`, garm downloads the release it uses.
+
 ### Webhooks
 
 With `install_webhook`, garm installs its webhook in the repository or
@@ -324,8 +331,13 @@ therefore creates the admin user before it can refuse the release or a
 setting, and `plan` checks neither.
 
 Update garm first, then garm-reconcile. When garm-reconcile begins to manage a
-setting, it is reset to garm's default wherever it is not declared. The release
-notes list these settings.
+setting, it is reset to garm's default wherever it is not declared, so run
+`plan` after updating it. The release notes list these settings. The latest of
+them are settings of the [controller](#controller), like
+`garm_agent_releases_url` and `enable_agent_tools_sync`, and of GitHub
+[credentials](#credentials): on garm v0.2.2, credentials lose the rate limit
+they reserve unless they declare `reserve_usage_enabled` and
+`reserve_usage_percentage`.
 
 ## systemd
 

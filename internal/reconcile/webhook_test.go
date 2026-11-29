@@ -106,6 +106,44 @@ func TestWebhooksFollowTheWebhookURL(t *testing.T) {
 	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
 }
 
+// Garm v0.2.2 refuses the update of the controller if it cannot fetch a new
+// URL for the releases of garm-agent. The webhooks must not be gone then.
+func TestWebhooksStayIfGarmRefusesTheReleasesURL(t *testing.T) {
+	cfg := withWebhook()
+	srv := garmtest.NewServer(t)
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks = true })
+	run{srv: srv, cfg: cfg}.ensure(t)
+	var installed params.HookInfo
+	srv.State(func(st *garmtest.State) {
+		installed = *st.Entities[garm.Organization][0].Webhook
+		st.UnreachableReleasesURL = true
+	})
+	takeMutations(srv)
+
+	cfg.Controller.WebhookURL = "https://new.example.com/webhooks"
+	cfg.Controller.GARMAgentReleasesURL = "https://down.example.com/releases"
+	assertEqual(t, "changes to plan", run{srv: srv, cfg: cfg, dryRun: true}.ensure(t), []string{
+		"update controller (garm_agent_releases_url)",
+		"delete github webhook my-org",
+		"update controller (webhook_url)",
+		"create github webhook my-org",
+	})
+	rec, changes := run{srv: srv, cfg: cfg}.reconciler(t)
+	err := rec.Ensure(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "update controller (garm_agent_releases_url): ") {
+		t.Errorf("Ensure() = %v, want garm to refuse the releases URL", err)
+	}
+	assertEqual(t, "changes", *changes, []string{"update controller (garm_agent_releases_url)"})
+	assertEqual(t, "mutations", takeMutations(srv), nil)
+	srv.State(func(st *garmtest.State) {
+		hook := st.Entities[garm.Organization][0].Webhook
+		if hook == nil || hook.URL != installed.URL {
+			t.Errorf("webhook of the organization = %+v, want the one that was installed for %s", hook, installed.URL)
+		}
+		assertEqual(t, "webhook URL", st.Controller.WebhookURL, "http://garm/webhooks")
+	})
+}
+
 func TestManualWebhookIsLeftAlone(t *testing.T) {
 	cfg := desiredState()
 	srv := garmtest.NewServer(t)

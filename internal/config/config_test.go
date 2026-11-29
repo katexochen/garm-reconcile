@@ -37,6 +37,8 @@ controller:
   webhook_url: http://10.0.0.1:9997/webhooks
   garm_agent_version: v0.1.1
   allow_insecure_garm_agent: true
+  garm_agent_releases_url: https://mirror.example.com/releases
+  enable_agent_tools_sync: true
 github:
   credentials:
     main:
@@ -88,6 +90,8 @@ func TestParse(t *testing.T) {
 
 			GARMAgentVersion:       "v0.1.1",
 			AllowInsecureGARMAgent: true,
+			GARMAgentReleasesURL:   "https://mirror.example.com/releases",
+			EnableAgentToolsSync:   true,
 		},
 		GitHub: Forge{
 			Credentials: map[string]Credentials{

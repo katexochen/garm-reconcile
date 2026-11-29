@@ -263,6 +263,10 @@ func TestValidate(t *testing.T) {
 			change:  withCredentials(Credentials{Endpoint: "ghes", PAT: &PAT{OAuth2Token: "t"}}),
 			wantErr: `github.credentials.main.endpoint: endpoint "ghes" is not declared`,
 		},
+		"releases URL that is none": {
+			change:  func(c *Config) { c.Controller.GARMAgentReleasesURL = "releases.json" },
+			wantErr: `controller.garm_agent_releases_url: "releases.json" is not an absolute URL`,
+		},
 		"agent version that is none": {
 			change:  func(c *Config) { c.Controller.GARMAgentVersion = "newest" },
 			wantErr: `controller.garm_agent_version: "newest" is neither latest nor a version like v1.2.3`,

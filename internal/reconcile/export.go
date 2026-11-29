@@ -26,6 +26,7 @@ import (
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
 	"github.com/cloudbase/garm/params"
+	"github.com/cloudbase/garm/util/appdefaults"
 
 	"github.com/katexochen/garm-reconcile/internal/config"
 	"github.com/katexochen/garm-reconcile/internal/garm"
@@ -78,6 +79,10 @@ func Export(ctx context.Context, client *garm.Client, username string) (*config.
 		AgentURL:             info.AgentURL,
 		WebhookURL:           info.WebhookURL,
 		MinimumJobAgeBackoff: &info.MinimumJobAgeBackoff,
+		EnableAgentToolsSync: info.SyncGARMAgentTools,
+	}
+	if info.GARMAgentReleasesURL != appdefaults.GARMAgentDefaultReleasesURL {
+		cfg.Controller.GARMAgentReleasesURL = info.GARMAgentReleasesURL
 	}
 	if r.managesAgentSettings() {
 		cfg.Controller.GARMAgentVersion = info.GARMAgentVersion

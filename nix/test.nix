@@ -132,6 +132,7 @@ let
     [
       "agent_url"
       "callback_url"
+      "enable_agent_tools_sync"
       "metadata_url"
       "webhook_url"
     ]
@@ -149,6 +150,10 @@ let
       callback_url = "${garmURL}/api/v1/callbacks";
       agent_url = "${garmURL}/agent";
       webhook_url = "${garmURL}/webhooks";
+      # The stub is not of garm-agent, but lists releases, which is all
+      # GARM v0.2.2 asks of a new URL.
+      garm_agent_releases_url = "http://${hostIP}:8080/releases.json";
+      enable_agent_tools_sync = true;
     }
     // agentSettings;
     gitea = {
@@ -514,6 +519,7 @@ in
         ])
         expect("apply", reconcile("apply", "initial"), [
             "create admin user admin",
+            "update controller (garm_agent_releases_url)",
             "update controller (${lib.concatStringsSep ", " controllerFields})",
             "create gitea endpoint local",
             "create gitea credentials test",
@@ -530,7 +536,14 @@ in
             " --username admin --password ${adminPassword}"
         )
         info = garm("controller show")
-        agent_settings = json.loads('${builtins.toJSON agentSettings}')
+        agent_settings = json.loads('${
+          builtins.toJSON (
+            agentSettings
+            // {
+              inherit (base.controller) garm_agent_releases_url enable_agent_tools_sync;
+            }
+          )
+        }')
         expect("agent settings", {k: info[k] for k in agent_settings}, agent_settings)
         expect("pools", list(pools()), ["first"])
         expect("template of the pool", pool("first")["template_name"], "nixos")

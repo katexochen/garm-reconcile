@@ -17,6 +17,8 @@ package main
 import (
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -368,6 +370,31 @@ delete gitea endpoint local
 		change(agent, "")
 		reconcile(state, "")
 	}
+
+	// Garm v0.2.2 fetches a new URL for the releases of garm-agent and
+	// refuses one that has none.
+	releases := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[{"tag_name": "v0.1.1", "assets": []}]`))
+	}))
+	t.Cleanup(releases.Close)
+	change("controller:\n", "controller:\n  garm_agent_releases_url: http://127.0.0.1:1/releases\n")
+	if hasV022 {
+		path := writeFile(t, t.TempDir(), "garm.yaml", state)
+		_, _, err := execute(t, "apply", "-url", url, path)
+		if want := "update controller (garm_agent_releases_url): "; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("apply with a releases URL garm cannot fetch = %v, want an error with %q", err, want)
+		}
+	} else {
+		// Garm v0.2.1 takes any URL.
+		reconcile(state, "update controller (garm_agent_releases_url)\n")
+	}
+	change("  garm_agent_releases_url: http://127.0.0.1:1/releases\n",
+		"  garm_agent_releases_url: "+releases.URL+"\n  enable_agent_tools_sync: true\n")
+	reconcile(state, "update controller (garm_agent_releases_url)\nupdate controller (enable_agent_tools_sync)\n")
+	change("  enable_agent_tools_sync: true\n", "")
+	reconcile(state, "update controller (enable_agent_tools_sync)\n")
+	change("  garm_agent_releases_url: "+releases.URL+"\n", "")
+	reconcile(state, "update controller (garm_agent_releases_url)\n")
 
 	// This controller is not configured to manage webhooks.
 	change("    my-org:\n", "    my-org:\n      install_webhook: true\n")

@@ -68,6 +68,12 @@ type State struct {
 	// UnreadableWebhooks makes the forge refuse garm access to webhooks,
 	// like it does for a token without the permission.
 	UnreadableWebhooks bool
+	// FetchedReleasesURLs lists the URLs for the releases of garm-agent
+	// that the controller fetched. Garm v0.2.2 fetches each one it is sent
+	// to check it, v0.2.1 none.
+	FetchedReleasesURLs []string
+	// UnreachableReleasesURL makes that fetch fail.
+	UnreachableReleasesURL bool
 	// KeepDeletedScaleSets makes the controller keep a scale set it is
 	// asked to delete, which is what garm does when GitHub fails to delete
 	// its side. Garm v0.2.1 answers with success nevertheless.
@@ -107,6 +113,7 @@ func NewServer(t *testing.T) *Server {
 	t.Helper()
 	s := &Server{state: State{Entities: map[garm.EntityKind][]*Entity{}}}
 	s.state.Controller.MinimumJobAgeBackoff = 30
+	s.state.Controller.GARMAgentReleasesURL = appdefaults.GARMAgentDefaultReleasesURL
 	// The fake behaves like this release.
 	s.state.Controller.Version = "v0.2.2"
 	// Garm ships templates.
@@ -331,6 +338,13 @@ func (st *State) updateController(r *http.Request) (any, error) {
 	if err := update.Validate(); err != nil {
 		return nil, badRequest("%v", err)
 	}
+	// Garm v0.2.2 changes nothing if it refuses the URL.
+	if releasesURL := update.GARMAgentReleasesURL; releasesURL != nil && *releasesURL != "" && st.isV022() {
+		st.FetchedReleasesURLs = append(st.FetchedReleasesURLs, *releasesURL)
+		if st.UnreachableReleasesURL {
+			return nil, badRequest("failed to fetch garm_agent_releases_url")
+		}
+	}
 	for _, field := range []struct{ dst, src *string }{
 		{&st.Controller.MetadataURL, update.MetadataURL},
 		{&st.Controller.CallbackURL, update.CallbackURL},
@@ -341,6 +355,13 @@ func (st *State) updateController(r *http.Request) (any, error) {
 			*field.dst = *field.src
 		}
 	}
+	if releasesURL := update.GARMAgentReleasesURL; releasesURL != nil {
+		st.Controller.GARMAgentReleasesURL = *releasesURL
+		if *releasesURL == "" {
+			st.Controller.GARMAgentReleasesURL = appdefaults.GARMAgentDefaultReleasesURL
+		}
+	}
+	setPointer(&st.Controller.SyncGARMAgentTools, update.SyncGARMAgentTools)
 	setPointer(&st.Controller.MinimumJobAgeBackoff, update.MinimumJobAgeBackoff)
 	setPointer(&st.Controller.AllowInsecureGARMAgent, update.AllowInsecureGARMAgent)
 	if update.GARMAgentVersion != nil {

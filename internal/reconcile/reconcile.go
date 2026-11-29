@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/cloudbase/garm/params"
+	"github.com/cloudbase/garm/util/appdefaults"
 
 	"github.com/katexochen/garm-reconcile/internal/config"
 	"github.com/katexochen/garm-reconcile/internal/garm"
@@ -291,13 +292,36 @@ func (r *Reconciler) ensureController(ctx context.Context, info params.Controlle
 		AgentURL:             &want.AgentURL,
 		WebhookURL:           &want.WebhookURL,
 		MinimumJobAgeBackoff: &backoff,
+		SyncGARMAgentTools:   &want.EnableAgentToolsSync,
 	}
 	var fields []string
+	// Garm v0.2.2 fetches every URL for the releases of garm-agent it is
+	// sent, even the one it has, and refuses the whole update if that
+	// fails. So the URL is only sent when it changes. Garm's default is
+	// sent as no URL, which garm does not fetch. Another URL is sent on
+	// its own and first, as webhooks are removed for the rest of an
+	// update that then has to succeed.
+	if releasesURL := agentReleasesURL(want.GARMAgentReleasesURL); releasesURL != info.GARMAgentReleasesURL {
+		if releasesURL == appdefaults.GARMAgentDefaultReleasesURL {
+			update.GARMAgentReleasesURL = new("")
+			fields = append(fields, "garm_agent_releases_url")
+		} else {
+			err := r.apply(Change{Action: Update, Kind: KindController, Fields: []string{"garm_agent_releases_url"}}, func() error {
+				return r.client.UpdateController(ctx, params.UpdateControllerParams{GARMAgentReleasesURL: &releasesURL})
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
 	if want.AgentURL != info.AgentURL {
 		fields = append(fields, "agent_url")
 	}
 	if want.CallbackURL != info.CallbackURL {
 		fields = append(fields, "callback_url")
+	}
+	if want.EnableAgentToolsSync != info.SyncGARMAgentTools {
+		fields = append(fields, "enable_agent_tools_sync")
 	}
 	if want.MetadataURL != info.MetadataURL {
 		fields = append(fields, "metadata_url")
@@ -347,6 +371,15 @@ func (r *Reconciler) ensureController(ctx context.Context, info params.Controlle
 // as they are.
 func (r *Reconciler) managesAgentSettings() bool {
 	return r.release.provides(releaseV022)
+}
+
+// agentReleasesURL returns where garm looks for the releases of garm-agent,
+// which is its default when no URL is declared.
+func agentReleasesURL(declared string) string {
+	if declared == "" {
+		return appdefaults.GARMAgentDefaultReleasesURL
+	}
+	return declared
 }
 
 // agentVersion returns a declared version of garm-agent the way garm

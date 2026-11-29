@@ -64,6 +64,12 @@ type Controller struct {
 	GARMAgentVersion string `json:"garm_agent_version,omitempty"`
 	// AllowInsecureGARMAgent makes agents connect to garm without TLS.
 	AllowInsecureGARMAgent bool `json:"allow_insecure_garm_agent,omitempty"`
+	// GARMAgentReleasesURL is where garm finds the releases of garm-agent.
+	// Garm has a default for it.
+	GARMAgentReleasesURL string `json:"garm_agent_releases_url,omitempty"`
+	// EnableAgentToolsSync makes garm download the release of garm-agent
+	// it uses.
+	EnableAgentToolsSync bool `json:"enable_agent_tools_sync,omitempty"`
 }
 
 // Forge is everything declared for one forge type.

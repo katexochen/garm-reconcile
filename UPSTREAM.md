@@ -37,6 +37,15 @@ upstream. Where a change lands, the workaround named with it can go.
   `tools_metadata_url` of a Gitea endpoint to garm's default other than by
   sending the default, which clients then have to know. `pool_balancer_type`
   of an entity cannot be set back to empty.
+- **A releases URL is fetched even if it is the one garm has.** Since
+  v0.2.2, `Runner.UpdateController` fetches every `garm_agent_releases_url`
+  it is sent, so an update of another setting fails while that URL is down.
+  Workaround: `ensureController` only sends the URL when it changes, and
+  before the rest of an update.
+- **garm v0.2.1 ignores a new releases URL for up to a day.** Its
+  `garmToolsSync` worker (`workers/cache/garm_agent.go`) takes the cached
+  release for fresh for 24 hours without comparing where it came from.
+  v0.2.2 keeps the URL with the cache.
 - **New credentials take effect a moment after the update returns.** A
   request that needs the forge right after it, like reading a webhook, fails
   with HTTP 500 if the previous token was revoked. Workaround: `getWebhook`

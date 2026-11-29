@@ -31,6 +31,7 @@ import (
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
 	"github.com/cloudbase/garm/params"
+	"github.com/cloudbase/garm/util/appdefaults"
 
 	"github.com/katexochen/garm-reconcile/internal/config"
 	"github.com/katexochen/garm-reconcile/internal/garm"
@@ -582,6 +583,88 @@ func TestAgentSettingsOfController(t *testing.T) {
 	exported = exportedState(t, srv, cfg.Admin).Controller
 	assertEqual(t, "exported agent version", exported.GARMAgentVersion, "")
 	assertEqual(t, "exported insecure agent", exported.AllowInsecureGARMAgent, false)
+}
+
+func TestAgentReleasesOfController(t *testing.T) {
+	// Garm has these settings in all supported releases.
+	for _, version := range []string{"v0.2.1", "v0.2.2", ""} {
+		cfg := desiredState()
+		cfg.Controller.GARMAgentReleasesURL = "https://mirror.example.com/releases"
+		cfg.Controller.EnableAgentToolsSync = true
+		srv := garmtest.NewServer(t)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		// The URL is a change of its own, see ensureController.
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t)[1:3], []string{
+			"update controller (garm_agent_releases_url)",
+			"update controller (agent_url, callback_url, enable_agent_tools_sync, metadata_url, webhook_url)",
+		})
+		// Only garm v0.2.2 fetches a URL it is sent.
+		fetches := version == "v0.2.2"
+		wantSettings := func(wantURL string, wantSync bool, wantFetched ...string) {
+			t.Helper()
+			if !fetches {
+				wantFetched = nil
+			}
+			srv.State(func(st *garmtest.State) {
+				assertEqual(t, "releases URL with garm "+version, st.Controller.GARMAgentReleasesURL, wantURL)
+				assertEqual(t, "tools sync with garm "+version, st.Controller.SyncGARMAgentTools, wantSync)
+				assertEqual(t, "fetched URLs with garm "+version, st.FetchedReleasesURLs, wantFetched)
+				st.FetchedReleasesURLs = nil
+			})
+		}
+		wantSettings("https://mirror.example.com/releases", true, "https://mirror.example.com/releases")
+		assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		exported := exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported releases URL", exported.Controller.GARMAgentReleasesURL, "https://mirror.example.com/releases")
+		assertEqual(t, "exported tools sync", exported.Controller.EnableAgentToolsSync, true)
+		assertEqual(t, "changes with the exported state", run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
+
+		// Garm v0.2.2 fetches a URL whenever it is sent one, so it is not
+		// sent along with other changes.
+		cfg.Controller.WebhookURL = "http://garm/moved"
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), []string{"update controller (webhook_url)"})
+		wantSettings("https://mirror.example.com/releases", true)
+
+		cfg.Controller.GARMAgentReleasesURL = "https://other.example.com/releases"
+		srv.State(func(st *garmtest.State) { st.UnreachableReleasesURL = true })
+		rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
+		err := rec.Ensure(context.Background())
+		if fetches {
+			wantErr := "update controller (garm_agent_releases_url): garm: Bad Request: failed to fetch garm_agent_releases_url (HTTP 400)"
+			if err == nil || err.Error() != wantErr {
+				t.Errorf("Ensure() with a URL garm cannot fetch = %v, want %s", err, wantErr)
+			}
+			wantSettings("https://mirror.example.com/releases", true, "https://other.example.com/releases")
+		} else {
+			if err != nil {
+				t.Errorf("Ensure() with a URL garm %q does not fetch: %v", version, err)
+			}
+			wantSettings("https://other.example.com/releases", true)
+		}
+
+		// Garm's default is restored without garm fetching it, whether it
+		// is declared or not.
+		for _, declared := range []string{appdefaults.GARMAgentDefaultReleasesURL, ""} {
+			cfg.Controller.GARMAgentReleasesURL = "https://mirror.example.com/releases"
+			cfg.Controller.EnableAgentToolsSync = true
+			srv.State(func(st *garmtest.State) { st.UnreachableReleasesURL = false })
+			run{srv: srv, cfg: cfg}.ensure(t)
+			srv.State(func(st *garmtest.State) {
+				st.UnreachableReleasesURL = true
+				st.FetchedReleasesURLs = nil
+			})
+
+			cfg.Controller.GARMAgentReleasesURL = declared
+			cfg.Controller.EnableAgentToolsSync = false
+			changes := run{srv: srv, cfg: cfg}.ensure(t)
+			assertEqual(t, "changes", changes, []string{"update controller (enable_agent_tools_sync, garm_agent_releases_url)"})
+			wantSettings(appdefaults.GARMAgentDefaultReleasesURL, false)
+			assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		}
+		exported = exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported releases URL", exported.Controller.GARMAgentReleasesURL, "")
+		assertEqual(t, "exported tools sync", exported.Controller.EnableAgentToolsSync, false)
+	}
 }
 
 func TestEnsureMatchesEntitiesByEndpoint(t *testing.T) {

@@ -97,6 +97,8 @@ func TestExportedStateChangesNothing(t *testing.T) {
 	everything.Controller.MinimumJobAgeBackoff = new(uint)
 	everything.Controller.GARMAgentVersion = "v0.1.1"
 	everything.Controller.AllowInsecureGARMAgent = true
+	everything.Controller.GARMAgentReleasesURL = "https://mirror.example.com/releases"
+	everything.Controller.EnableAgentToolsSync = true
 	creds := everything.GitHub.Credentials["main"]
 	creds.ReserveUsageEnabled = true
 	creds.ReserveUsagePercentage = 10
@@ -123,6 +125,8 @@ func TestExportedStateChangesNothing(t *testing.T) {
 			assertEqual(t, "github pools", len(exported.GitHub.Organizations["my-org"].Pools), len(cfg.GitHub.Organizations["my-org"].Pools))
 			assertEqual(t, "github scale sets", len(exported.GitHub.Organizations["my-org"].ScaleSets), len(cfg.GitHub.Organizations["my-org"].ScaleSets))
 			assertEqual(t, "agent version", exported.Controller.GARMAgentVersion, cfg.Controller.GARMAgentVersion)
+			assertEqual(t, "releases URL", exported.Controller.GARMAgentReleasesURL, cfg.Controller.GARMAgentReleasesURL)
+			assertEqual(t, "tools sync", exported.Controller.EnableAgentToolsSync, cfg.Controller.EnableAgentToolsSync)
 			assertEqual(t, "insecure agent", exported.Controller.AllowInsecureGARMAgent, cfg.Controller.AllowInsecureGARMAgent)
 			assertEqual(t, "github templates", exported.GitHub.Templates, cfg.GitHub.Templates)
 			assertEqual(t, "reserve", exported.GitHub.Credentials["main"].ReserveUsageEnabled, cfg.GitHub.Credentials["main"].ReserveUsageEnabled)
