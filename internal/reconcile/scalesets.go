@@ -93,7 +93,7 @@ func (r *Reconciler) updateScaleSet(ctx context.Context, f *forge, name string, 
 		return err
 	}
 	// Garm cannot change these, and GitHub has no room for a replacement
-	// under the same name.
+	// under the same name. Garm v0.2.2 can change disable_update.
 	for _, immutable := range []string{"provider_name", "labels", "disable_update"} {
 		if slices.Contains(fields, immutable) {
 			return fmt.Errorf("%s %s: %s cannot be changed, declare a scale set with another name instead",
@@ -225,7 +225,8 @@ func (r *Reconciler) staleScaleSets(ctx context.Context, f *forge) ([]runnerSet,
 
 // deleteScaleSet deletes a scale set and checks that it is gone. Garm
 // reports success when it could not delete the scale set from GitHub, in
-// which case it keeps it.
+// which case it keeps it. Garm v0.2.2 reports the error, the check can go
+// once older releases are not supported.
 func (r *Reconciler) deleteScaleSet(ctx context.Context, id uint) error {
 	if err := r.client.DeleteScaleSet(ctx, id); err != nil {
 		return err

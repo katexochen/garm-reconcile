@@ -207,7 +207,8 @@ that use `LoadCredential=`.
 garm never returns secrets, so garm-reconcile cannot tell whether one changed.
 It sends the secrets of credentials and declared webhook secrets on every
 `apply`. The admin password is only used to create the admin user of a new
-controller and to log in. Changing it afterwards is not supported.
+controller and to log in. Changing it afterwards is not supported, but garm
+v0.2.2 can reset it with `garm admin password-reset`.
 
 ### What is not declared
 

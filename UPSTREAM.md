@@ -1,8 +1,8 @@
 # Upstream candidates
 
 Things in garm that garm-reconcile works around, collected while building it
-against garm v0.2.1. Each could be proposed upstream. Where a change lands,
-the workaround named with it can go.
+against garm v0.2.1 and checked against v0.2.2. Each could be proposed
+upstream. Where a change lands, the workaround named with it can go.
 
 ## Identity
 
@@ -66,13 +66,8 @@ the workaround named with it can go.
 
 ## Scale sets
 
-- **Labels and `disable_update` cannot be updated**, although
-  `UpdateScaleSetParams` exists. Changing them here is an error.
-- **Deleting a scale set can report success without deleting it.** The
-  check in `Runner.DeleteScaleSetByID` is inverted
-  (`if !errors.Is(err, runnerErrors.ErrNotFound) { return nil }`), so any
-  error from GitHub makes garm answer 200 and keep the scale set. Workaround:
-  `deleteScaleSet` reads the scale set back.
+- **Labels cannot be updated**, `UpdateScaleSetParams` has no field for
+  them. Changing them here is an error.
 - **Scale set names are not unique.** The model tags `Name` and
   `GitHubRunnerGroup` with `unique_index:idx_name`, which is gorm v1 syntax
   and creates no index.
@@ -95,14 +90,9 @@ the workaround named with it can go.
   Gitea deletes a busy runner where GitHub refuses. Seen in the VM test here:
   with the `workflow_job` webhook delivered, garm marks the runner `active`
   and the job survives its pool being deleted.
-- **Garm ignores when a Gitea job completes.** The `completed` event of
-  Gitea carries no runner name, garm logs "job never got assigned to a
-  runner, ignoring" and only replaces the runner when it next checks on all
-  of them.
-- **That check runs every five minutes and is not configurable**
-  (`PoolReapTimeoutInterval` in `runner/common/pool.go`). The VM test here
-  patches it to ten seconds. An option in `config.toml` would do, though
-  matching the completed job to its runner removes the need.
+- **Garm checks on its runners every five minutes, which is not
+  configurable** (`PoolReapTimeoutInterval` in `runner/common/pool.go`). An
+  option in `config.toml` would do.
 
 ## Templates
 
@@ -130,15 +120,16 @@ the workaround named with it can go.
 
 - **No readiness signal.** garm does not notify systemd and has no health
   endpoint. `Client.WaitReady` polls `controller-info` until it answers.
-  `Type=notify` support in garm would let units order after it properly.
+  `Type=notify` support in garm would let units order after it properly. It
+  is on garm's main branch, but not released yet.
 - **Authentication is password to JWT only.** There are no service tokens, no
   API to change the admin password, and a token cannot be renewed. Waiting for
-  jobs is limited by `jwt_auth.time_to_live` because of it.
+  jobs is limited by `jwt_auth.time_to_live` because of it. Since v0.2.2,
+  `garm admin password-reset` sets the password of the admin user in the
+  database, without the API.
 
 ## garm-cli
 
-- `--password-file` for `init` and `profile` is merged
-  ([#853](https://github.com/cloudbase/garm/pull/853)) but not released.
 - `--skip-if-initialized` for `init` exists as a local branch and was never
   submitted. garm-reconcile initializes the controller itself, so it is only
   needed for setting up a `garm-cli` profile on an initialized controller.

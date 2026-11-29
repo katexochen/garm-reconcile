@@ -84,7 +84,8 @@ let
       '';
 
   # GARM replaces a runner that is gone when it next checks on its runners,
-  # which it only does every five minutes.
+  # which it only does every five minutes. GARM v0.2.2 replaces it when the
+  # job completes, which should make the patch unnecessary.
   garm = pkgs.garm.overrideAttrs (old: {
     postPatch = old.postPatch or "" + ''
       substituteInPlace runner/common/pool.go \
