@@ -16,6 +16,7 @@ package reconcile_test
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -120,6 +121,25 @@ func withAgentSettings() *config.Config {
 	return cfg
 }
 
+func withArchitectures() *config.Config {
+	cfg := desiredState()
+	repo := cfg.GitHub.Repositories["owner/repo"]
+	mainframe := pool()
+	mainframe.OSArch = "s390x"
+	repo.Pools = map[string]config.Pool{"mainframe": mainframe}
+	cfg.GitHub.Repositories["owner/repo"] = repo
+
+	org := cfg.GitHub.Organizations["my-org"]
+	riscv := pool()
+	riscv.OSArch = "riscv64"
+	org.Pools["riscv"] = riscv
+	power := scaleSet()
+	power.OSArch = "ppc64le"
+	org.ScaleSets = map[string]config.ScaleSet{"power": power}
+	cfg.GitHub.Organizations["my-org"] = org
+	return cfg
+}
+
 // settingsOfV022 are desired states with what garm has since v0.2.2, the
 // settings they declare of it, and whether the controller has these.
 var settingsOfV022 = []struct {
@@ -144,24 +164,92 @@ var settingsOfV022 = []struct {
 	applied: func(st *garmtest.State) bool {
 		return st.Controller.AllowInsecureGARMAgent && st.Controller.GARMAgentVersion == "v0.1.1"
 	},
+}, {
+	cfg: withArchitectures,
+	settings: []string{
+		"github.repositories.owner/repo.pools.mainframe.os_arch s390x",
+		"github.organizations.my-org.pools.riscv.os_arch riscv64",
+		"github.organizations.my-org.scale_sets.power.os_arch ppc64le",
+	},
+	applied: func(st *garmtest.State) bool {
+		archs := map[string]string{}
+		for _, pool := range st.Pools {
+			archs[pool.Prefix] = string(pool.OSArch)
+		}
+		for _, set := range st.ScaleSets {
+			archs[set.Name] = string(set.OSArch)
+		}
+		return archs["mainframe"] == "s390x" && archs["riscv"] == "riscv64" && archs["power"] == "ppc64le"
+	},
 }}
 
 // releasesWithoutV022 are versions of garm that are not known to be of
 // v0.2.2 or later.
 var releasesWithoutV022 = []string{"", "v0.0.0-unknown", "73e23fd3", "v0.2.2-rc1", "v0.2.1"}
 
-// A setting that requires a release and is not in settingsOfV022 is not in
-// the tests that go through them.
+// whyNotV022 tells for versions of garm why a setting of v0.2.2 is refused.
+var whyNotV022 = map[string]string{
+	"v0.2.1":            "garm is v0.2.1",
+	"v0.2.1-3-gabc1234": "garm is v0.2.1-3-gabc1234",
+	"v0.2.2-rc1":        "garm is v0.2.2-rc1",
+	"":                  "the version of garm could not be determined: garm does not report a version",
+	"v0.0.0-unknown":    "the version of garm could not be determined: garm was built without a version",
+	"73e23fd3":          `the version of garm could not be determined: "73e23fd3" is not a version`,
+}
+
+// settingKinds returns settings without the names in their paths, sorted
+// and each once. Pools and scale sets require a release alike for every
+// entity, and an architecture does whichever of the new ones it is.
+func settingKinds(settings []string) []string {
+	entity := regexp.MustCompile(`^\w+\.(repositories|organizations|enterprises)\.[^.]+\.`)
+	name := regexp.MustCompile(`\b(endpoints|credentials|pools|scale_sets)\.[^.]+`)
+	arch := regexp.MustCompile(`\.os_arch .*$`)
+	var kinds []string
+	for _, setting := range settings {
+		setting = entity.ReplaceAllString(setting, "<entity>.")
+		setting = name.ReplaceAllString(setting, "$1.<name>")
+		kinds = append(kinds, arch.ReplaceAllString(setting, ".os_arch"))
+	}
+	slices.Sort(kinds)
+	return slices.Compact(kinds)
+}
+
+// requirementsOfEverything are the settings that require a release in a
+// desired state that declares everything, with every name being "name".
+var requirementsOfEverything = []string{
+	"controller.allow_insecure_garm_agent",
+	"controller.garm_agent_version",
+	"gitea.enterprises.name.pools.name.os_arch riscv64",
+	"gitea.enterprises.name.scale_sets.name.os_arch riscv64",
+	"gitea.organizations.name.pools.name.os_arch riscv64",
+	"gitea.organizations.name.scale_sets.name.os_arch riscv64",
+	"gitea.repositories.name.pools.name.os_arch riscv64",
+	"gitea.repositories.name.scale_sets.name.os_arch riscv64",
+	"github.credentials.name.reserve_usage_enabled",
+	"github.credentials.name.reserve_usage_percentage",
+	"github.endpoints.name.tools_metadata_url",
+	"github.enterprises.name.pools.name.os_arch riscv64",
+	"github.enterprises.name.scale_sets.name.os_arch riscv64",
+	"github.organizations.name.pools.name.os_arch riscv64",
+	"github.organizations.name.scale_sets.name.os_arch riscv64",
+	"github.repositories.name.pools.name.os_arch riscv64",
+	"github.repositories.name.scale_sets.name.os_arch riscv64",
+}
+
+// A setting that stops requiring its release, wherever it is declared,
+// fails here.
+func TestRequirementsOfEverything(t *testing.T) {
+	assertEqual(t, "settings that require a release", reconcile.RequirementsOfEverything(), requirementsOfEverything)
+}
+
+// A kind of setting that requires a release and is not in settingsOfV022 is
+// not in the tests that go through them.
 func TestSettingsOfV022AreComplete(t *testing.T) {
-	name := regexp.MustCompile(`^(\w+\.\w+)\.[^.]+\.`)
 	var tested []string
 	for _, tt := range settingsOfV022 {
-		for _, setting := range tt.settings {
-			tested = append(tested, name.ReplaceAllString(setting, "$1.name."))
-		}
+		tested = append(tested, tt.settings...)
 	}
-	slices.Sort(tested)
-	assertEqual(t, "settings that require a release", tested, reconcile.RequirementsOfEverything())
+	assertEqual(t, "settings that require a release", settingKinds(tested), settingKinds(requirementsOfEverything))
 }
 
 func TestSettingOfTheLatestRelease(t *testing.T) {
@@ -180,14 +268,7 @@ func TestSettingOfTheLatestRelease(t *testing.T) {
 }
 
 func TestSettingThatTheReleaseLacks(t *testing.T) {
-	for version, problem := range map[string]string{
-		"v0.2.1":            "garm is v0.2.1",
-		"v0.2.1-3-gabc1234": "garm is v0.2.1-3-gabc1234",
-		"v0.2.2-rc1":        "garm is v0.2.2-rc1",
-		"":                  "the version of garm could not be determined: garm does not report a version",
-		"v0.0.0-unknown":    "the version of garm could not be determined: garm was built without a version",
-		"73e23fd3":          `the version of garm could not be determined: "73e23fd3" is not a version`,
-	} {
+	for version, problem := range whyNotV022 {
 		for _, tt := range settingsOfV022 {
 			var wantErrs []string
 			for _, setting := range tt.settings {
@@ -245,6 +326,53 @@ func TestSettingOfUnknownReleaseIsLeftAlone(t *testing.T) {
 		assertEqual(t, "exported endpoints with garm "+version, exported.GitHub.Endpoints, cfg.GitHub.Endpoints)
 		assertEqual(t, "changes with the exported state and garm "+version, run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
 	}
+}
+
+// An architecture cannot be left out of the exported state like a setting.
+// Export tells that the state is refused, as nothing else would.
+func TestArchitectureOfUnknownReleaseIsNotExportable(t *testing.T) {
+	exportRefused := func(srv *garmtest.Server, admin config.Admin) error {
+		_, refused, err := exportWithRefused(t, srv, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return refused
+	}
+	for version, problem := range whyNotV022 {
+		cfg := withArchitectures()
+		srv := initialized(t, cfg)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+
+		exported := exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported architecture with garm "+version, exported.GitHub.Organizations["my-org"].Pools["riscv"].OSArch, "riscv64")
+		rec, changes := run{srv: srv, cfg: exported, dryRun: true}.reconciler(t)
+		planErr := rec.Ensure(context.Background())
+		if !errors.Is(planErr, reconcile.ErrIncompatible) {
+			t.Errorf("Ensure() with the exported state and garm %q = %v, want it to be refused", version, planErr)
+		}
+		assertEqual(t, "changes", *changes, nil)
+
+		refused := exportRefused(srv, cfg.Admin)
+		if !errors.Is(refused, reconcile.ErrIncompatible) || planErr == nil || refused.Error() != planErr.Error() {
+			t.Errorf("Export() from garm %q reports %v, want what Ensure() refuses the state for: %v", version, refused, planErr)
+		}
+		if refused != nil && !strings.Contains(refused.Error(), "github.organizations.my-org.pools.riscv.os_arch riscv64 requires garm v0.2.2, but "+problem) {
+			t.Errorf("Export() from garm %q reports %v, want it to name the pool", version, refused)
+		}
+
+		// The settings of the latest release are left out instead.
+		for _, tt := range settingsOfV022 {
+			if strings.Contains(tt.settings[0], ".os_arch ") {
+				continue
+			}
+			srv := initialized(t, tt.cfg())
+			srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+			assertEqual(t, tt.settings[0]+" in the export from garm "+version, exportRefused(srv, cfg.Admin), nil)
+		}
+	}
+
+	srv := initialized(t, withArchitectures())
+	assertEqual(t, "export from the latest release", exportRefused(srv, desiredState().Admin), nil)
 }
 
 func TestReserveUsageOfUnknownReleaseIsLeftAlone(t *testing.T) {

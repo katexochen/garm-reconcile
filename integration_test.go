@@ -408,6 +408,24 @@ delete gitea endpoint local
 	change(bundle, "")
 	reconcile(state, "update controller (ca_cert_bundle)\n")
 
+	const riscv = `        riscv:
+          provider_name: incus
+          image: ubuntu
+          flavor: default
+          os_type: linux
+          os_arch: riscv64
+          tags: [riscv]
+          max_runners: 1
+`
+	state += riscv
+	if hasV022 {
+		reconcile(state, "create github pool my-org/riscv\n")
+	} else {
+		refused("github.organizations.my-org.pools.riscv.os_arch riscv64")
+		change(riscv, "")
+		reconcile(state, "")
+	}
+
 	// This controller is not configured to manage webhooks.
 	change("    my-org:\n", "    my-org:\n      install_webhook: true\n")
 	path := writeFile(t, t.TempDir(), "garm.yaml", state)

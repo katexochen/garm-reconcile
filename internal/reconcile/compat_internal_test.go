@@ -19,12 +19,19 @@ import (
 	"slices"
 	"testing"
 
+	commonparams "github.com/cloudbase/garm-provider-common/params"
+
 	"github.com/katexochen/garm-reconcile/internal/config"
 )
 
 // populate sets v and everything in it to a value that is not zero. Maps
-// get one entry called "name".
+// get one entry called "name". Architectures are one that garm added since
+// the oldest supported release, as only these require a release.
 func populate(v reflect.Value) {
+	if v.Type() == reflect.TypeFor[commonparams.OSArch]() {
+		v.SetString(string(commonparams.Riscv64))
+		return
+	}
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString("x")

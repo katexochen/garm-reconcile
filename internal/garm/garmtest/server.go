@@ -887,6 +887,16 @@ func createEntityPool(kind garm.EntityKind) handler {
 		if create.OSType != commonparams.Linux && create.OSType != commonparams.Windows {
 			return nil, badRequest("invalid OS type %s", create.OSType)
 		}
+		// Garm checks neither when a pool is updated, nor for scale sets.
+		switch create.OSArch {
+		case commonparams.Amd64, commonparams.Arm64, commonparams.Arm:
+		case commonparams.Ppc64le, commonparams.S390x, commonparams.Riscv64:
+			if !st.isV022() {
+				return nil, badRequest("invalid OS architecture %s", create.OSArch)
+			}
+		default:
+			return nil, badRequest("invalid OS architecture %s", create.OSArch)
+		}
 		pool := &params.Pool{
 			RunnerPrefix:           params.RunnerPrefix{Prefix: create.GetRunnerPrefix()},
 			ID:                     fmt.Sprintf("pool-%d", st.newID()),

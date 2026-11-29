@@ -140,6 +140,9 @@ Pools take the fields of garm's request to create a pool, except for
 `runner_prefix`, `template_id` and `proxy_id`. Proxies are not managed: the
 proxy of a pool or scale set is left as it is.
 
+The `os_arch` of a pool or scale set is `amd64`, `arm64` or `arm`. `ppc64le`,
+`s390x` and `riscv64` require garm v0.2.2.
+
 ### Controller
 
 `garm_agent_version` is the release of garm-agent that runners in agent mode
@@ -330,6 +333,11 @@ the controller:
 - A build of garm that does not report a release is treated like the oldest
   supported one. What only the latest release has cannot be declared for it
   and is left as it is.
+
+Unlike the other settings of the latest release, `os_arch` cannot be left out.
+A pool or scale set with one of the architectures of v0.2.2 can therefore not
+be adopted on a controller that is not known to be of that release: `export`
+points out that its state is refused.
 
 garm only tells its version to its admin user. On a new controller, `apply`
 therefore creates the admin user before it can refuse the release or a

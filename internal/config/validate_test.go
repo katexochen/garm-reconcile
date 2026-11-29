@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	commonparams "github.com/cloudbase/garm-provider-common/params"
 	"github.com/cloudbase/garm/params"
 
 	"github.com/katexochen/garm-reconcile/internal/garm/garmtest"
@@ -89,6 +90,14 @@ func TestValidate(t *testing.T) {
 		withScaleSet(func(*ScaleSet) {})(cfg)
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("valid scale set rejected: %v", err)
+		}
+	}
+	for _, arch := range []commonparams.OSArch{"amd64", "arm64", "arm", "ppc64le", "s390x", "riscv64"} {
+		cfg := validConfig()
+		withPool("coco", func(p *Pool) { p.OSArch = arch })(cfg)
+		withScaleSet(func(s *ScaleSet) { s.OSArch = arch })(cfg)
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("architecture %s rejected: %v", arch, err)
 		}
 	}
 	for _, version := range []string{"", "latest", " latest ", "v0.1.1", "0.1.1", "v1.0.0-rc1"} {
@@ -212,8 +221,8 @@ func TestValidate(t *testing.T) {
 			wantErr: "github.organizations.my-org.pools.coco.os_type: must be linux or windows",
 		},
 		"pool with unknown architecture": {
-			change:  withPool("coco", func(p *Pool) { p.OSArch = "riscv64" }),
-			wantErr: "github.organizations.my-org.pools.coco.os_arch: must be amd64, arm64 or arm",
+			change:  withPool("coco", func(p *Pool) { p.OSArch = "mips64" }),
+			wantErr: "github.organizations.my-org.pools.coco.os_arch: must be amd64, arm64, arm, ppc64le, s390x or riscv64",
 		},
 		"names that only differ in case": {
 			change:  func(c *Config) { c.GitHub.Organizations["My-Org"] = Entity{CredentialsName: "main"} },
@@ -270,7 +279,7 @@ func TestValidate(t *testing.T) {
 		},
 		"scale set without architecture": {
 			change:  withScaleSet(func(s *ScaleSet) { s.OSArch = "" }),
-			wantErr: "github.organizations.my-org.scale_sets.coco-set.os_arch: must be amd64, arm64 or arm",
+			wantErr: "github.organizations.my-org.scale_sets.coco-set.os_arch: must be amd64, arm64, arm, ppc64le, s390x or riscv64",
 		},
 		"scale set without OS type": {
 			change:  withScaleSet(func(s *ScaleSet) { s.OSType = "" }),

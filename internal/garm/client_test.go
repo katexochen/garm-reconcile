@@ -463,6 +463,45 @@ func TestScaleSets(t *testing.T) {
 	}
 }
 
+// Garm v0.2.1 refuses the architectures that v0.2.2 added for a pool, but
+// takes them for a scale set.
+func TestArchitecturesOfV022(t *testing.T) {
+	ctx := context.Background()
+	client, srv := configuredClient(t)
+	err := client.CreateCredentials(ctx, params.GithubEndpointType, params.CreateGithubCredentialsParams{
+		Name: "main", Endpoint: "github.com", AuthType: params.ForgeAuthTypePAT,
+		PAT: params.GithubPAT{OAuth2Token: "ghp_token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := client.CreateEntity(ctx, garm.Organization, garm.CreateEntityParams{
+		Name: "my-org", CredentialsName: "main", WebhookSecret: "secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"v0.2.1", "v0.2.2"} {
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		name := "power-" + version
+		pool := params.CreatePoolParams{
+			RunnerPrefix: params.RunnerPrefix{Prefix: name}, ProviderName: "incus", Image: "ubuntu", Flavor: "default",
+			OSType: commonparams.Linux, OSArch: commonparams.Ppc64le, Tags: []string{"power"}, MaxRunners: 1,
+		}
+		err := client.CreateEntityPool(ctx, garm.Organization, org.ID, pool)
+		if refused := version == "v0.2.1"; refused && !garm.IsBadRequest(err) || !refused && err != nil {
+			t.Errorf("CreateEntityPool() of ppc64le with garm %s: error = %v, want refused: %t", version, err, refused)
+		}
+		set := params.CreateScaleSetParams{
+			Name: name, ProviderName: "incus", Image: "ubuntu", Flavor: "default",
+			OSType: commonparams.Linux, OSArch: commonparams.Ppc64le, MaxRunners: 1,
+		}
+		if err := client.CreateEntityScaleSet(ctx, garm.Organization, org.ID, set); err != nil {
+			t.Errorf("CreateEntityScaleSet() of ppc64le with garm %s: %v", version, err)
+		}
+	}
+}
+
 func TestGiteaEndpointsAndCredentials(t *testing.T) {
 	ctx := context.Background()
 	client, _ := configuredClient(t)

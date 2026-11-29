@@ -87,7 +87,12 @@ type requirement struct {
 
 // requirements returns what cfg declares that the oldest supported release
 // does not have. Garm ignores settings it does not know, so they would be
-// reported as a change by every run.
+// reported as a change by every run. An architecture it does not know has
+// no runners to install: garm refuses a pool of one after other changes were
+// made, and takes a scale set of one.
+//
+// A setting that a newer release adds has to be added here, which no test
+// can tell.
 func requirements(cfg *config.Config) []requirement {
 	var required []requirement
 	require := func(since garm.Release, format string, args ...any) {
@@ -111,6 +116,34 @@ func requirements(cfg *config.Config) []requirement {
 		}
 		if creds.ReserveUsagePercentage != 0 {
 			require(releaseV022, "github.credentials.%s.reserve_usage_percentage", name)
+		}
+	}
+	for _, f := range []struct {
+		name string
+		cfg  config.Forge
+	}{{"github", cfg.GitHub}, {"gitea", cfg.Gitea}} {
+		for _, entities := range []struct {
+			name     string
+			declared map[string]config.Entity
+		}{
+			{"repositories", f.cfg.Repositories},
+			{"organizations", f.cfg.Organizations},
+			{"enterprises", f.cfg.Enterprises},
+		} {
+			for _, name := range sortedKeys(entities.declared) {
+				entity := entities.declared[name]
+				path := fmt.Sprintf("%s.%s.%s", f.name, entities.name, name)
+				for _, prefix := range sortedKeys(entity.Pools) {
+					if arch := entity.Pools[prefix].OSArch; config.OSArchSinceV022(arch) {
+						require(releaseV022, "%s.pools.%s.os_arch %s", path, prefix, arch)
+					}
+				}
+				for _, set := range sortedKeys(entity.ScaleSets) {
+					if arch := entity.ScaleSets[set].OSArch; config.OSArchSinceV022(arch) {
+						require(releaseV022, "%s.scale_sets.%s.os_arch %s", path, set, arch)
+					}
+				}
+			}
 		}
 	}
 	return required

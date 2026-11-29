@@ -286,6 +286,18 @@ func TestExport(t *testing.T) {
 		t.Errorf("export: error = %v, stderr = %q, state:\n%s", err, stderr, state)
 	}
 
+	// So is what plan refuses for the release of garm.
+	srv.State(func(st *garmtest.State) {
+		st.Pools[0].Prefix = "coco"
+		st.Pools[0].OSArch = "riscv64"
+		st.Controller.Version = "v0.2.1"
+	})
+	state, stderr, err = execute(t, export...)
+	if want := "\ngithub.organizations.my-org.pools.coco.os_arch riscv64 requires garm v0.2.2, but garm is v0.2.1\n"; err != nil ||
+		!strings.Contains(state, "os_arch: riscv64") || !strings.HasSuffix(stderr, want) {
+		t.Errorf("export: error = %v, stderr = %q, state:\n%s", err, stderr, state)
+	}
+
 	tests := map[string]struct {
 		args    []string
 		wantErr string

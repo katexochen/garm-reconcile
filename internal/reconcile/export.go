@@ -56,22 +56,26 @@ func Login(ctx context.Context, client *garm.Client, username, password string) 
 // Garm accepts settings that a state file cannot declare, like a runner
 // prefix in upper case. They are exported as they are, which leaves it to
 // the validation of the state to point them out.
-func Export(ctx context.Context, client *garm.Client, username string) (*config.Config, error) {
+//
+// What the controller has, but is not known to be of the release that
+// introduced it, cannot always be left out of the state. Reconciling refuses
+// the exported state for the reason returned as refused then.
+func Export(ctx context.Context, client *garm.Client, username string) (cfg *config.Config, refused, err error) {
 	if username == "" {
 		username = config.Placeholder("the name of the admin user")
 	}
-	cfg := &config.Config{Admin: config.Admin{Username: username, Email: config.Placeholder("the email of the admin user")}}
+	cfg = &config.Config{Admin: config.Admin{Username: username, Email: config.Placeholder("the email of the admin user")}}
 	r := New(client, cfg, Options{})
 
 	info, err := client.ControllerInfo(ctx)
 	if garm.IsNotInitialized(err) {
-		return nil, ErrNotInitialized
+		return nil, nil, ErrNotInitialized
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading the controller settings: %w", err)
+		return nil, nil, fmt.Errorf("reading the controller settings: %w", err)
 	}
 	if r.release, err = readRelease(info.Version); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cfg.Controller = config.Controller{
 		MetadataURL:          info.MetadataURL,
@@ -92,12 +96,12 @@ func Export(ctx context.Context, client *garm.Client, username string) (*config.
 
 	templates, err := client.ListTemplates(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("listing templates: %w", err)
+		return nil, nil, fmt.Errorf("listing templates: %w", err)
 	}
 	for _, f := range r.forges {
 		f.shippedTemplates = slices.DeleteFunc(slices.Clone(templates), func(t params.Template) bool { return !f.isShipped(t) })
 		if err := r.exportForge(ctx, f, templates); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		switch f.typ {
 		case params.GithubEndpointType:
@@ -106,7 +110,7 @@ func Export(ctx context.Context, client *garm.Client, username string) (*config.
 			cfg.Gitea = f.cfg
 		}
 	}
-	return cfg, nil
+	return cfg, r.release.checkRequirements(cfg), nil
 }
 
 // exportForge fills in what garm has for the forge.

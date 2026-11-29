@@ -32,13 +32,21 @@ import (
 
 func export(t *testing.T, srv *garmtest.Server, admin config.Admin) (*config.Config, error) {
 	t.Helper()
+	cfg, _, err := exportWithRefused(t, srv, admin)
+	return cfg, err
+}
+
+// exportWithRefused exports like export, and also returns what the desired
+// state would be refused for.
+func exportWithRefused(t *testing.T, srv *garmtest.Server, admin config.Admin) (cfg *config.Config, refused, err error) {
+	t.Helper()
 	client, err := garm.NewClient(srv.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client.ReadOnly()
 	if err := reconcile.Login(context.Background(), client, admin.Username, admin.Password); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	return reconcile.Export(context.Background(), client, admin.Username)
 }
@@ -86,10 +94,12 @@ func TestExportedStateChangesNothing(t *testing.T) {
 	custom := org.ScaleSets["custom"]
 	custom.Prefix = "custom"
 	custom.Template = "custom"
+	custom.OSArch = "ppc64le"
 	custom.ExtraSpecs = json.RawMessage(`{"disable_updates":true}`)
 	org.ScaleSets["custom"] = custom
 	withSpecs := pool()
 	withSpecs.Template = "custom"
+	withSpecs.OSArch = "riscv64"
 	withSpecs.RunnerBootstrapTimeout = 5
 	withSpecs.ExtraSpecs = json.RawMessage(`{"extra_packages":["git"]}`)
 	org.Pools["specs"] = withSpecs
@@ -125,6 +135,12 @@ func TestExportedStateChangesNothing(t *testing.T) {
 			// Everything that was declared is in the exported state.
 			assertEqual(t, "github pools", len(exported.GitHub.Organizations["my-org"].Pools), len(cfg.GitHub.Organizations["my-org"].Pools))
 			assertEqual(t, "github scale sets", len(exported.GitHub.Organizations["my-org"].ScaleSets), len(cfg.GitHub.Organizations["my-org"].ScaleSets))
+			for prefix, pool := range cfg.GitHub.Organizations["my-org"].Pools {
+				assertEqual(t, "architecture of pool "+prefix, exported.GitHub.Organizations["my-org"].Pools[prefix].OSArch, pool.OSArch)
+			}
+			for name, set := range cfg.GitHub.Organizations["my-org"].ScaleSets {
+				assertEqual(t, "architecture of scale set "+name, exported.GitHub.Organizations["my-org"].ScaleSets[name].OSArch, set.OSArch)
+			}
 			assertEqual(t, "agent version", exported.Controller.GARMAgentVersion, cfg.Controller.GARMAgentVersion)
 			assertEqual(t, "releases URL", exported.Controller.GARMAgentReleasesURL, cfg.Controller.GARMAgentReleasesURL)
 			assertEqual(t, "tools sync", exported.Controller.EnableAgentToolsSync, cfg.Controller.EnableAgentToolsSync)

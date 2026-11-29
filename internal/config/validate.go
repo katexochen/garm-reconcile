@@ -337,11 +337,23 @@ func (f Forge) validateScaleSets(path string, e Entity, p *problems) {
 	}
 }
 
+// The architectures garm finds runners for: the ones all supported releases
+// know, and the ones garm has since v0.2.2. Garm keeps its list in a package
+// that brings the whole controller along.
+var (
+	osArchs          = []commonparams.OSArch{commonparams.Amd64, commonparams.Arm64, commonparams.Arm}
+	osArchsSinceV022 = []commonparams.OSArch{commonparams.Ppc64le, commonparams.S390x, commonparams.Riscv64}
+)
+
+// OSArchSinceV022 reports whether garm finds runners for the architecture
+// only since v0.2.2.
+func OSArchSinceV022(arch commonparams.OSArch) bool {
+	return slices.Contains(osArchsSinceV022, arch)
+}
+
 func validateOSArch(p *problems, path string, arch commonparams.OSArch) {
-	switch arch {
-	case commonparams.Amd64, commonparams.Arm64, commonparams.Arm:
-	default:
-		p.addf("%s.os_arch: must be amd64, arm64 or arm", path)
+	if !slices.Contains(osArchs, arch) && !OSArchSinceV022(arch) {
+		p.addf("%s.os_arch: must be amd64, arm64, arm, ppc64le, s390x or riscv64", path)
 	}
 }
 

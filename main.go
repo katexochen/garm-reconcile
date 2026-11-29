@@ -316,7 +316,7 @@ func (c cli) export(ctx context.Context, args []string) error {
 	} else if err := reconcile.Login(ctx, client, username, password); err != nil {
 		return err
 	}
-	cfg, err := reconcile.Export(ctx, client, username)
+	cfg, refused, err := reconcile.Export(ctx, client, username)
 	if profile != nil && garm.IsUnauthorized(err) {
 		return fmt.Errorf("garm rejected the token of the garm-cli profile %s, log in again with garm-cli profile login: %w", profile.Name, err)
 	}
@@ -332,7 +332,8 @@ func (c cli) export(ctx context.Context, args []string) error {
 	}
 	// Garm takes settings that a state file cannot declare, and keeps some
 	// that one requires to itself.
-	if _, err := config.Parse(state, config.PlaceholderSecrets); err != nil {
+	_, err = config.Parse(state, config.PlaceholderSecrets)
+	if err := errors.Join(err, refused); err != nil {
 		fmt.Fprintf(c.stderr, "The exported state is not valid as it is:\n%v\n", err)
 	}
 	return nil
