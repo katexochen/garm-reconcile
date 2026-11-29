@@ -281,6 +281,29 @@ repository, organization or enterprise has two pools with the same one, which
 is the case for pools that were created without a prefix. Give them distinct
 prefixes first, with `garm-cli pool update --runner-prefix`.
 
+## Compatibility
+
+garm-reconcile supports the latest release of garm and the one before it,
+currently v0.2.2 and v0.2.1. `plan`, `apply` and `export` read the version of
+the controller:
+
+- An older release is refused before anything is changed.
+- A newer release is treated like the latest supported one.
+- A setting that the release of the controller does not have is an error,
+  raised before anything is changed. `validate` does not contact garm and
+  accepts the settings of the latest release.
+- A build of garm that does not report a release is treated like the oldest
+  supported one. What only the latest release has cannot be declared for it
+  and is left as it is.
+
+garm only tells its version to its admin user. On a new controller, `apply`
+therefore creates the admin user before it can refuse the release or a
+setting, and `plan` checks neither.
+
+Update garm first, then garm-reconcile. When garm-reconcile begins to manage a
+setting, it is reset to garm's default wherever it is not declared. The release
+notes list these settings.
+
 ## systemd
 
 garm-reconcile notifies systemd when the first phase is done. A unit of
