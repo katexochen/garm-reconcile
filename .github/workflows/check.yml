@@ -17,7 +17,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [package, lint, formatting, vm-test, module-test, module-validation]
+        check:
+          - package-garm-0_2_1
+          - package-garm-0_2_2
+          - lint
+          - formatting
+          - vm-test-garm-0_2_1
+          - vm-test-garm-0_2_2
+          - module-test
+          - module-validation
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -24,6 +24,7 @@
   lib,
   pkgs,
   garm-reconcile,
+  garm,
   ...
 }:
 
@@ -74,19 +75,17 @@ let
 
   # /etc/systemd/system is read-only on NixOS, so the runner unit goes to
   # /run and is started without being enabled.
-  runnerInstallTemplate =
-    pkgs.runCommand "gitea-runner-install-nixos.tmpl" { inherit (pkgs.garm) src; }
-      ''
-        sed -e 's|/etc/systemd/system|/run/systemd/system|g' \
-            -e 's|systemctl enable --now|systemctl start|g' \
-            $src/internal/templates/userdata/gitea_linux_userdata.tmpl > $out
-        grep -q /run/systemd/system $out
-      '';
+  runnerInstallTemplate = pkgs.runCommand "gitea-runner-install-nixos.tmpl" { inherit (garm) src; } ''
+    sed -e 's|/etc/systemd/system|/run/systemd/system|g' \
+        -e 's|systemctl enable --now|systemctl start|g' \
+        $src/internal/templates/userdata/gitea_linux_userdata.tmpl > $out
+    grep -q /run/systemd/system $out
+  '';
 
-  # GARM replaces a runner that is gone when it next checks on its runners,
-  # which it only does every five minutes. GARM v0.2.2 replaces it when the
-  # job completes, which should make the patch unnecessary.
-  garm = pkgs.garm.overrideAttrs (old: {
+  # GARM replaces a runner that was deleted when it next checks on its
+  # runners, which it only does every five minutes. GARM v0.2.2 replaces the
+  # runner of a completed job right away, but not one that is deleted by hand.
+  patchedGarm = garm.overrideAttrs (old: {
     postPatch = old.postPatch or "" + ''
       substituteInPlace runner/common/pool.go \
         --replace-fail "PoolReapTimeoutInterval   = 5 * time.Minute" "PoolReapTimeoutInterval   = 10 * time.Second"
@@ -325,7 +324,7 @@ in
 
       services.garm = {
         enable = true;
-        package = garm;
+        package = patchedGarm;
         settings = {
           default.enable_webhook_management = true;
           apiserver.bind = "0.0.0.0";
@@ -360,7 +359,12 @@ in
         };
 
       };
-      systemd.services.garm.serviceConfig.SupplementaryGroups = [ "incus-admin" ];
+      systemd.services.garm.serviceConfig = {
+        SupplementaryGroups = [ "incus-admin" ];
+        # GARM v0.2.2 only takes --config, where the module passes -config.
+        # Can go once nixpkgs has that release.
+        ExecStart = lib.mkForce "${lib.getExe patchedGarm} --config %t/garm/config.toml";
+      };
       environment.etc."garm-jwt-secret".text = "uhAVE3d5hiA4f93yPJcVo5xRbvUSbvVUSLGC8tG8WTzxtqtS";
       environment.etc."garm-db-passphrase".text = "6ahIZPHobW5SvKR92a8nrahCLsZvWBnD";
       environment.etc."garm-admin-password".text = adminPassword;

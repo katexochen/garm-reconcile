@@ -58,6 +58,11 @@
         default = pkgs.callPackage ./package.nix { };
       });
 
+      # The releases of GARM the checks run against.
+      legacyPackages = forAllSystems (pkgs: {
+        garm = import ./nix/garm.nix { inherit (pkgs) lib garm; };
+      });
+
       formatter = forAllSystems (pkgs: (treefmt pkgs).config.build.wrapper);
 
       nixosModules.default =
@@ -71,8 +76,21 @@
 
       checks = forAllSystems (
         pkgs:
-        {
-          package = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+        let
+          # Runs a check against each release of GARM, named after the release.
+          forAllGarm =
+            name: f:
+            nixpkgs.lib.mapAttrs' (
+              version: garm:
+              nixpkgs.lib.nameValuePair "${name}-garm-${nixpkgs.lib.replaceStrings [ "." ] [ "_" ] version}" (
+                f garm
+              )
+            ) self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.garm;
+        in
+        forAllGarm "package" (
+          garm: self.packages.${pkgs.stdenv.hostPlatform.system}.default.override { inherit garm; }
+        )
+        // {
           formatting = (treefmt pkgs).config.build.check self;
           lint = self.packages.${pkgs.stdenv.hostPlatform.system}.default.overrideAttrs (old: {
             pname = "garm-reconcile-lint";
@@ -95,37 +113,45 @@
             installPhase = "touch $out";
           });
         }
-        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 {
-          vm-test = pkgs.testers.runNixOSTest {
-            imports = [ ./nix/test.nix ];
-            _module.args.garm-reconcile = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
-          };
-          module-test = pkgs.testers.runNixOSTest {
-            imports = [ ./nix/module-test.nix ];
-            _module.args.module = self.nixosModules.default;
-          };
-          # A desired state that is not valid fails the build of the system.
-          module-validation =
-            let
-              system = nixpkgs.lib.nixosSystem {
-                inherit (pkgs.stdenv.hostPlatform) system;
-                modules = [
-                  self.nixosModules.default
-                  {
-                    services.garm.provision = {
-                      enable = true;
-                      settings.controller.webhook_url = "not a URL";
-                    };
-                  }
-                ];
+        // nixpkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isx86_64 (
+          forAllGarm "vm-test" (
+            garm:
+            pkgs.testers.runNixOSTest {
+              imports = [ ./nix/test.nix ];
+              _module.args = {
+                inherit garm;
+                garm-reconcile = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
               };
-              failed = pkgs.testers.testBuildFailure system.config.services.garm.provision.stateFile;
-            in
-            pkgs.runCommand "garm-reconcile-module-validation" { } ''
-              grep -F "controller.webhook_url" ${failed}/testBuildFailure.log
-              touch $out
-            '';
-        }
+            }
+          )
+          // {
+            module-test = pkgs.testers.runNixOSTest {
+              imports = [ ./nix/module-test.nix ];
+              _module.args.module = self.nixosModules.default;
+            };
+            # A desired state that is not valid fails the build of the system.
+            module-validation =
+              let
+                system = nixpkgs.lib.nixosSystem {
+                  inherit (pkgs.stdenv.hostPlatform) system;
+                  modules = [
+                    self.nixosModules.default
+                    {
+                      services.garm.provision = {
+                        enable = true;
+                        settings.controller.webhook_url = "not a URL";
+                      };
+                    }
+                  ];
+                };
+                failed = pkgs.testers.testBuildFailure system.config.services.garm.provision.stateFile;
+              in
+              pkgs.runCommand "garm-reconcile-module-validation" { } ''
+                grep -F "controller.webhook_url" ${failed}/testBuildFailure.log
+                touch $out
+              '';
+          }
+        )
       );
 
       devShells = forAllSystems (pkgs: {

@@ -87,7 +87,7 @@ func startGarm(t *testing.T) string {
 	config := writeFile(t, dir, "config.toml", fmt.Sprintf(garmConfig, port, dir))
 
 	var log strings.Builder
-	cmd := exec.Command(garm, "-config", config)
+	cmd := exec.Command(garm, "--config", config)
 	cmd.Stdout, cmd.Stderr = &log, &log
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
