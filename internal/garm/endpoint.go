@@ -25,6 +25,8 @@ type CreateEndpointParams struct {
 	CACertBundle  []byte `json:"ca_cert_bundle,omitempty"`
 	// ToolsMetadataURL is ignored for GitHub by garm before v0.2.2.
 	ToolsMetadataURL string `json:"tools_metadata_url,omitempty"`
+	// UseInternalToolsMetadata must only be set for Gitea.
+	UseInternalToolsMetadata *bool `json:"use_internal_tools_metadata,omitempty"`
 }
 
 // UpdateEndpointParams is the request to update an endpoint of any forge.
@@ -37,4 +39,6 @@ type UpdateEndpointParams struct {
 	UploadBaseURL    *string `json:"upload_base_url,omitempty"`
 	CACertBundle     []byte  `json:"ca_cert_bundle,omitempty"`
 	ToolsMetadataURL *string `json:"tools_metadata_url,omitempty"`
+	// UseInternalToolsMetadata must only be set for Gitea.
+	UseInternalToolsMetadata *bool `json:"use_internal_tools_metadata,omitempty"`
 }

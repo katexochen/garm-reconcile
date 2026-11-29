@@ -435,6 +435,10 @@ func createEndpoint(forge params.EndpointType) handler {
 			APIBaseURL: create.APIBaseURL, BaseURL: create.BaseURL, UploadBaseURL: create.UploadBaseURL,
 			CACertBundle: create.CACertBundle, ToolsMetadataURL: create.ToolsMetadataURL,
 		}
+		if forge == params.GiteaEndpointType {
+			endpoint.UseInternalToolsMetadata = new(false)
+			setPointer(endpoint.UseInternalToolsMetadata, create.UseInternalToolsMetadata)
+		}
 		st.Endpoints = append(st.Endpoints, endpoint)
 		return *endpoint, nil
 	}
@@ -472,6 +476,9 @@ func updateEndpoint(forge params.EndpointType) handler {
 		}
 		if update.CACertBundle != nil {
 			endpoint.CACertBundle = update.CACertBundle
+		}
+		if forge == params.GiteaEndpointType && update.UseInternalToolsMetadata != nil {
+			endpoint.UseInternalToolsMetadata = update.UseInternalToolsMetadata
 		}
 		return *endpoint, nil
 	}

@@ -42,16 +42,20 @@ func (r *Reconciler) ensureEndpoints(ctx context.Context, f *forge) error {
 			return strings.EqualFold(have.Name, name)
 		})
 		if idx < 0 {
+			create := garm.CreateEndpointParams{
+				Name:             name,
+				Description:      want.Description,
+				APIBaseURL:       want.APIBaseURL,
+				BaseURL:          want.BaseURL,
+				UploadBaseURL:    want.UploadBaseURL,
+				CACertBundle:     []byte(want.CACertBundle),
+				ToolsMetadataURL: want.ToolsMetadataURL,
+			}
+			if f.typ == params.GiteaEndpointType {
+				create.UseInternalToolsMetadata = &want.UseInternalToolsMetadata
+			}
 			err = r.apply(Change{Action: Create, Kind: f.kind("endpoint"), Name: name}, func() error {
-				return r.client.CreateEndpoint(ctx, f.typ, garm.CreateEndpointParams{
-					Name:             name,
-					Description:      want.Description,
-					APIBaseURL:       want.APIBaseURL,
-					BaseURL:          want.BaseURL,
-					UploadBaseURL:    want.UploadBaseURL,
-					CACertBundle:     []byte(want.CACertBundle),
-					ToolsMetadataURL: want.ToolsMetadataURL,
-				})
+				return r.client.CreateEndpoint(ctx, f.typ, create)
 			})
 		} else {
 			inUse := slices.ContainsFunc(credentials, func(c params.ForgeCredentials) bool {
@@ -98,6 +102,14 @@ func (r *Reconciler) updateEndpoint(ctx context.Context, f *forge, name string, 
 	if want.UploadBaseURL != have.UploadBaseURL {
 		update.UploadBaseURL = &want.UploadBaseURL
 		fields = append(fields, "upload_base_url")
+	}
+	// Only Gitea endpoints can do without asking for the runner releases.
+	if f.typ == params.GiteaEndpointType {
+		update.UseInternalToolsMetadata = &want.UseInternalToolsMetadata
+		internal := have.UseInternalToolsMetadata != nil && *have.UseInternalToolsMetadata
+		if want.UseInternalToolsMetadata != internal {
+			fields = append(fields, "use_internal_tools_metadata")
+		}
 	}
 	if len(fields) == 0 {
 		return nil

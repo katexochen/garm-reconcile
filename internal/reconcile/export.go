@@ -131,6 +131,9 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 		if r.managesToolsMetadataURL(f) {
 			declared.ToolsMetadataURL = endpoint.ToolsMetadataURL
 		}
+		if f.typ == params.GiteaEndpointType && endpoint.UseInternalToolsMetadata != nil {
+			declared.UseInternalToolsMetadata = *endpoint.UseInternalToolsMetadata
+		}
 		f.cfg.Endpoints[endpoint.Name] = declared
 	}
 

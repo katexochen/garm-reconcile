@@ -282,6 +282,11 @@ update github pool my-org/plain (enabled, priority)
 update gitea endpoint local (description, tools_metadata_url)
 `)
 
+	change("      description: local Gitea\n", "      description: local Gitea\n      use_internal_tools_metadata: true\n")
+	reconcile(state, "update gitea endpoint local (use_internal_tools_metadata)\n")
+	change("      use_internal_tools_metadata: true\n", "")
+	reconcile(state, "update gitea endpoint local (use_internal_tools_metadata)\n")
+
 	// Renaming the credentials replaces them. The rest gets deleted,
 	// including everything on Gitea.
 	state = strings.ReplaceAll(state, "credentials_name: main", "credentials_name: renamed")

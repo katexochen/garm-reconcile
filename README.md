@@ -182,7 +182,9 @@ for, which has to be declared, except for the `github.com` endpoint that garm
 ships. Endpoints take `description`, `api_base_url`, `base_url`,
 `ca_cert_bundle` and `tools_metadata_url`, GitHub endpoints also
 `upload_base_url`. `tools_metadata_url` of a GitHub endpoint requires garm
-v0.2.2.
+v0.2.2. With `use_internal_tools_metadata`, garm installs the release of the
+Gitea runner it knows of, without asking the `tools_metadata_url` of a Gitea
+endpoint.
 
 garm does not change the URLs of an endpoint that has credentials and cannot
 remove a CA bundle, so both are errors. Declare a new endpoint instead.
@@ -337,11 +339,12 @@ Update garm first, then garm-reconcile. When garm-reconcile begins to manage a
 setting, it is reset to garm's default wherever it is not declared, so run
 `plan` after updating it. The release notes list these settings. The latest of
 them are settings of the [controller](#controller), like
-`garm_agent_releases_url` and `enable_agent_tools_sync`, and of GitHub
+`garm_agent_releases_url` and `enable_agent_tools_sync`, of
+[endpoints](#endpoints), like `use_internal_tools_metadata`, and of GitHub
 [credentials](#credentials). Of these:
 
-- Removing the CA bundle keeps new runners from trusting garm, as every
-  runner is handed the bundle when it is set up.
+- Removing the CA bundle of the controller keeps new runners from trusting
+  garm, as every runner is handed the bundle when it is set up.
 - On garm v0.2.2, GitHub credentials lose the rate limit they reserve unless
   they declare `reserve_usage_enabled` and `reserve_usage_percentage`.
 

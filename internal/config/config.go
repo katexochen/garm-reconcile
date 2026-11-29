@@ -99,6 +99,9 @@ type Endpoint struct {
 	// default for Gitea endpoints. For GitHub endpoints, which need garm
 	// v0.2.2, these releases come on top of the ones GitHub reports.
 	ToolsMetadataURL string `json:"tools_metadata_url,omitempty"`
+	// UseInternalToolsMetadata makes garm install the runner release it
+	// knows of on a Gitea endpoint, without asking ToolsMetadataURL.
+	UseInternalToolsMetadata bool `json:"use_internal_tools_metadata,omitempty"`
 }
 
 // Credentials authenticate garm against a forge endpoint, either with a

@@ -201,6 +201,60 @@ func TestUndeclaredToolsMetadataURLIsGarmsDefault(t *testing.T) {
 	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
 }
 
+func TestInternalToolsMetadataOfGiteaEndpoint(t *testing.T) {
+	// Garm has the setting in all supported releases.
+	for _, version := range []string{"v0.2.1", "v0.2.2", ""} {
+		cfg := withGitea()
+		endpoint := cfg.Gitea.Endpoints["local"]
+		endpoint.UseInternalToolsMetadata = true
+		cfg.Gitea.Endpoints["local"] = endpoint
+		srv := garmtest.NewServer(t)
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		run{srv: srv, cfg: cfg}.ensure(t)
+		wantInternal := func(want bool) {
+			t.Helper()
+			srv.State(func(st *garmtest.State) {
+				assertEqual(t, "internal tools metadata with garm "+version, *st.Endpoints[1].UseInternalToolsMetadata, want)
+				// The URL stays, garm does not ask it meanwhile.
+				assertEqual(t, "tools metadata URL with garm "+version, st.Endpoints[1].ToolsMetadataURL, "http://gitea/releases.json")
+			})
+		}
+		wantInternal(true)
+		assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		exported := exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported endpoints", exported.Gitea.Endpoints, cfg.Gitea.Endpoints)
+		assertEqual(t, "changes with the exported state", run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
+
+		endpoint.UseInternalToolsMetadata = false
+		cfg.Gitea.Endpoints["local"] = endpoint
+		changes := run{srv: srv, cfg: cfg, dryRun: true}.ensure(t)
+		assertEqual(t, "planned changes", changes, []string{"update gitea endpoint local (use_internal_tools_metadata)"})
+		wantInternal(true)
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+		wantInternal(false)
+		assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		assertEqual(t, "exported endpoints", exportedState(t, srv, cfg.Admin).Gitea.Endpoints, cfg.Gitea.Endpoints)
+
+		endpoint.UseInternalToolsMetadata = true
+		cfg.Gitea.Endpoints["local"] = endpoint
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+		wantInternal(true)
+
+		// An endpoint that garm reports nothing for is taken to ask the URL.
+		unreported := func() {
+			srv.State(func(st *garmtest.State) { st.Endpoints[1].UseInternalToolsMetadata = nil })
+		}
+		unreported()
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+		wantInternal(true)
+		unreported()
+		endpoint.UseInternalToolsMetadata = false
+		cfg.Gitea.Endpoints["local"] = endpoint
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		assertEqual(t, "exported endpoints", exportedState(t, srv, cfg.Admin).Gitea.Endpoints, cfg.Gitea.Endpoints)
+	}
+}
+
 func TestToolsMetadataURLOfGitHubEndpoint(t *testing.T) {
 	cfg := withToolsMetadataURL()
 	srv := initialized(t, cfg)

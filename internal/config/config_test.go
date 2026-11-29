@@ -78,7 +78,14 @@ func staticSecrets(secrets map[string]string) SecretReader {
 func TestParse(t *testing.T) {
 	bundle := garmtest.Certificate(t)
 	secrets := staticSecrets(map[string]string{"/secrets/admin": "hunter2", "/secrets/pat": "ghp_token", "/secrets/ca": bundle})
-	doc := strings.Replace(validYAML, "controller:\n", "controller:\n  ca_cert_bundle: {_secret: /secrets/ca}\n", 1)
+	doc := strings.Replace(validYAML, "controller:\n", "controller:\n  ca_cert_bundle: {_secret: /secrets/ca}\n", 1) + `
+gitea:
+  endpoints:
+    local:
+      api_base_url: http://gitea/api/v1
+      base_url: http://gitea
+      use_internal_tools_metadata: true
+`
 	got, err := Parse([]byte(doc), secrets)
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +130,9 @@ func TestParse(t *testing.T) {
 				},
 			},
 		},
+		Gitea: Forge{Endpoints: map[string]Endpoint{
+			"local": {APIBaseURL: "http://gitea/api/v1", BaseURL: "http://gitea", UseInternalToolsMetadata: true},
+		}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Parse() = %+v, want %+v", got, want)

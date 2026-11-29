@@ -317,6 +317,15 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: `github.endpoints.ghes.tools_metadata_url: "releases.json" is not an absolute URL`,
 		},
+		"GitHub endpoint with internal tools metadata": {
+			change: func(c *Config) {
+				c.GitHub.Endpoints = map[string]Endpoint{"ghes": {
+					APIBaseURL: "https://ghes/api/v3", BaseURL: "https://ghes", UploadBaseURL: "https://ghes/up",
+					UseInternalToolsMetadata: true,
+				}}
+			},
+			wantErr: "github.endpoints.ghes.use_internal_tools_metadata: only Gitea endpoints have internal tools metadata",
+		},
 		"Gitea endpoint with upload URL": {
 			change: func(c *Config) {
 				c.Gitea.Endpoints = map[string]Endpoint{"local": {
