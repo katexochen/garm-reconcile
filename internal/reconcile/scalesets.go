@@ -56,6 +56,10 @@ func (r *Reconciler) ensureScaleSets(ctx context.Context, f *forge, kind garm.En
 			return fmt.Errorf("%s %s: %w", f.kind("scale set"), name, err)
 		}
 		want.TemplateID = &id
+		want.ProxyID, err = r.proxyID(declared[setName].Proxy)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w", f.kind("scale set"), name, err)
+		}
 
 		var matches []params.ScaleSet
 		for _, set := range existing {
@@ -114,6 +118,10 @@ func (r *Reconciler) updateScaleSet(ctx context.Context, f *forge, name string, 
 func scaleSetDiff(want params.CreateScaleSetParams, set params.ScaleSet) ([]string, error) {
 	have := scaleSetParams(set)
 
+	// See poolDiff.
+	if want.ProxyID == nil {
+		have.ProxyID = nil
+	}
 	want.RunnerBootstrapTimeout = bootstrapTimeout(want.RunnerBootstrapTimeout)
 	if want.GitHubRunnerGroup == "" {
 		want.GitHubRunnerGroup = defaultRunnerGroup
@@ -145,6 +153,7 @@ func scaleSetParams(set params.ScaleSet) params.CreateScaleSetParams {
 		EnableShell:            set.EnableShell,
 		GitHubRunnerGroup:      set.GitHubRunnerGroup,
 		TemplateID:             &set.TemplateID,
+		ProxyID:                &set.ProxyID,
 	}
 	for _, tag := range set.Tags {
 		have.Labels = append(have.Labels, tag.Name)
@@ -172,6 +181,7 @@ func scaleSetUpdate(want params.CreateScaleSetParams, fields []string) params.Up
 		EnableShell:       &want.EnableShell,
 		GitHubRunnerGroup: &runnerGroup,
 		TemplateID:        want.TemplateID,
+		ProxyID:           want.ProxyID,
 	}
 	timeout := bootstrapTimeout(want.RunnerBootstrapTimeout)
 	update.RunnerBootstrapTimeout = &timeout

@@ -86,6 +86,7 @@ type Kind string
 const (
 	KindAdmin      Kind = "admin user"
 	KindController Kind = "controller"
+	KindProxy      Kind = "proxy"
 )
 
 // forge is a type of forge together with what is declared for it.
@@ -118,6 +119,9 @@ type Options struct {
 	// Progress is called with what Prune is waiting for, whenever that
 	// changes.
 	Progress func(string)
+	// Notice is called with what Prune keeps although it is not declared,
+	// which is not a change.
+	Notice func(string)
 	// PollInterval is the time between checks on the runners of a pool
 	// that is being removed. It defaults to 5 seconds.
 	PollInterval time.Duration
@@ -137,6 +141,10 @@ type Reconciler struct {
 	// controller info was read.
 	release controllerRelease
 
+	// proxyIDs holds the IDs of the declared proxies by name, which
+	// Ensure records for pools and scale sets to refer to them.
+	proxyIDs map[string]uint
+
 	// releasedWebhooks holds the IDs of the entities whose webhook was
 	// removed because the webhook URL of the controller changes.
 	releasedWebhooks map[string]bool
@@ -151,17 +159,16 @@ func New(client *garm.Client, cfg *config.Config, opts Options) *Reconciler {
 	if opts.Progress == nil {
 		opts.Progress = func(string) {}
 	}
+	if opts.Notice == nil {
+		opts.Notice = func(string) {}
+	}
 	if opts.PollInterval == 0 {
 		opts.PollInterval = 5 * time.Second
 	}
 	if opts.RetryInterval == 0 {
 		opts.RetryInterval = time.Second
 	}
-	forges := []*forge{
-		{typ: params.GithubEndpointType, cfg: cfg.GitHub},
-		{typ: params.GiteaEndpointType, cfg: cfg.Gitea},
-	}
-	return &Reconciler{client: client, cfg: cfg, forges: forges, opts: opts, releasedWebhooks: map[string]bool{}}
+	return &Reconciler{client: client, cfg: cfg, forges: forges(cfg), opts: opts, releasedWebhooks: map[string]bool{}}
 }
 
 // Ensure creates and updates resources until garm has everything that is
@@ -184,6 +191,9 @@ func (r *Reconciler) Ensure(ctx context.Context) error {
 		return err
 	}
 	if err := r.ensureController(ctx, info); err != nil {
+		return err
+	}
+	if err := r.ensureProxies(ctx); err != nil {
 		return err
 	}
 	for _, f := range r.forges {
@@ -227,7 +237,7 @@ func (r *Reconciler) Prune(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	return r.pruneProxies(ctx)
 }
 
 // apply reports a change and carries it out, unless this is a dry run.
@@ -414,4 +424,15 @@ func agentVersion(declared string) string {
 
 func sortedKeys[V any](m map[string]V) []string {
 	return slices.Sorted(maps.Keys(m))
+}
+
+// declares reports whether a section declares name. Garm compares names
+// without regard to case.
+func declares[V any](section map[string]V, name string) bool {
+	for declared := range section {
+		if strings.EqualFold(declared, name) {
+			return true
+		}
+	}
+	return false
 }

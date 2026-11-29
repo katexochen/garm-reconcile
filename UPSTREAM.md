@@ -18,8 +18,9 @@ upstream. Where a change lands, the workaround named with it can go.
 - **Listed pools are incomplete.** `GET /pools` and `GET /{entity}/{id}/pools`
   leave out `extra_specs` (`Omit("extra_specs")` in `database/sql/pools.go`).
   Against a real controller they also returned no `runner_bootstrap_timeout`
-  and no `template_name`. Reconciling needs one `GET /pools/{id}` per pool
-  because of it. A query parameter to list complete pools would do.
+  and no `template_name`. They do not load the proxy either, so `proxy_name`
+  is empty next to a `proxy_id`. Reconciling needs one `GET /pools/{id}` per
+  pool because of it. A query parameter to list complete pools would do.
 - **Secrets cannot be compared.** Tokens, app keys and webhook secrets are
   never returned, which is right, but nothing tells whether a stored secret is
   the declared one. A fingerprint in the response would allow sending secrets
@@ -62,12 +63,24 @@ upstream. Where a change lands, the workaround named with it can go.
   succeeded. The webhook is installed and the API answers with HTTP 500.
   Fixed on garm's main branch, not released yet. Workaround:
   `installWebhook` checks whether the webhook is there.
+- **The username of a proxy cannot be removed on its own.** Proxies came
+  with v0.2.2, where an update with an empty `username` is documented to
+  clear the credentials, but `updateProxyCredentials` in
+  `database/sql/proxies.go` rejects it while a password is stored.
+  Workaround: `updateProxy` sends an empty password with it.
+- **Updating the credentials of a proxy always notifies**, like for forge
+  credentials below: `UpdateProxy` of v0.2.2 saves and notifies whenever a
+  username or password is sent, even if both are the ones it has.
 - **Updating credentials always notifies.** `UpdateGithubCredentials` rewrites
   the payload and notifies watchers even if the token is the same. Entities
   compare the webhook secret first, credentials could do the same.
 
 ## Deleting
 
+- **A proxy in use cannot be deleted, and nothing tells who uses it.**
+  Listed pools carry `proxy_id`, so `pruneProxies` reads all pools to keep a
+  proxy that a pool of a forge instance uses. The pools of a proxy in its
+  response, like `repositories` in the response of credentials, would do.
 - **A pool with runners cannot be deleted**, and a disabled pool keeps its
   idle runners (`scaleDownOnePool` skips disabled pools). A way to ask garm to
   drain and delete a pool would replace `pruneRunners` and `deleteDrained`.

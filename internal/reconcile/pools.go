@@ -61,6 +61,10 @@ func (r *Reconciler) ensurePools(ctx context.Context, f *forge, kind garm.Entity
 			return fmt.Errorf("%s %s: %w", f.kind("pool"), name, err)
 		}
 		want.TemplateID = &id
+		want.ProxyID, err = r.proxyID(declared[prefix].Proxy)
+		if err != nil {
+			return fmt.Errorf("%s %s: %w", f.kind("pool"), name, err)
+		}
 
 		var matches []params.Pool
 		for _, pool := range existing {
@@ -107,6 +111,10 @@ func (r *Reconciler) updatePool(ctx context.Context, f *forge, name, id string, 
 func poolDiff(want params.CreatePoolParams, pool params.Pool) ([]string, error) {
 	have := poolParams(pool)
 
+	// Without a proxy to compare with, proxies are not managed.
+	if want.ProxyID == nil {
+		have.ProxyID = nil
+	}
 	want.RunnerBootstrapTimeout = bootstrapTimeout(want.RunnerBootstrapTimeout)
 	want.Tags, have.Tags = tagSet(want.Tags), tagSet(have.Tags)
 	want.ExtraSpecs, have.ExtraSpecs = extraSpecs(want.ExtraSpecs), extraSpecs(have.ExtraSpecs)
@@ -132,6 +140,7 @@ func poolParams(pool params.Pool) params.CreatePoolParams {
 		GitHubRunnerGroup:      pool.GitHubRunnerGroup,
 		Priority:               pool.Priority,
 		TemplateID:             &pool.TemplateID,
+		ProxyID:                &pool.ProxyID,
 	}
 	for _, tag := range pool.Tags {
 		have.Tags = append(have.Tags, tag.Name)
@@ -156,6 +165,9 @@ func poolUpdate(want params.CreatePoolParams, fields []string) params.UpdatePool
 		GitHubRunnerGroup: &want.GitHubRunnerGroup,
 		Priority:          &want.Priority,
 		TemplateID:        want.TemplateID,
+		// Another proxy marks the runners of the pool as outdated. Garm
+		// compares the ID with the one it has, so it can always be sent.
+		ProxyID: want.ProxyID,
 	}
 	timeout := bootstrapTimeout(want.RunnerBootstrapTimeout)
 	update.RunnerBootstrapTimeout = &timeout

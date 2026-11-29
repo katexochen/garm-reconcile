@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"text/template"
+	"unicode/utf8"
 
 	commonparams "github.com/cloudbase/garm-provider-common/params"
 	commonutil "github.com/cloudbase/garm-provider-common/util"
@@ -48,10 +49,11 @@ func (c *Config) Validate() error {
 	var p problems
 	c.Admin.validate(&p)
 	c.Controller.validate(&p)
+	c.validateProxies(&p)
 	github := c.GitHub
 	github.Endpoints = c.GitHubEndpoints()
-	github.validate("github", &p)
-	c.Gitea.validate("gitea", &p)
+	github.validate("github", c.Proxies, &p)
+	c.Gitea.validate("gitea", c.Proxies, &p)
 	c.Gitea.validateGitea(&p)
 	c.validateSharedNames(&p)
 	return errors.Join(p...)
@@ -96,6 +98,31 @@ func (c Controller) validate(p *problems) {
 	}
 }
 
+// maxProxyName is the room garm has for the name of a proxy.
+const maxProxyName = 64
+
+func (c *Config) validateProxies(p *problems) {
+	validateNames(p, "proxies", c.Proxies)
+	for _, name := range sortedKeys(c.Proxies) {
+		proxy := c.Proxies[name]
+		path := "proxies." + name
+		if utf8.RuneCountInString(name) > maxProxyName {
+			p.addf("%s: names must not be longer than %d characters", path, maxProxyName)
+		}
+		// The checks of garm, which only tells the first problem it finds.
+		create := params.CreateProxyParams{
+			Name:       name,
+			HTTPProxy:  proxy.HTTPProxy,
+			HTTPSProxy: proxy.HTTPSProxy,
+			Username:   proxy.Username,
+			Password:   proxy.Password,
+		}
+		if err := create.Validate(); err != nil && name != "" {
+			p.addf("%s: %w", path, err)
+		}
+	}
+}
+
 // validateSharedNames rejects names that are declared for both forges, where
 // garm has one namespace for them.
 func (c *Config) validateSharedNames(p *problems) {
@@ -130,7 +157,7 @@ func validateURL(p *problems, path, value string, required bool) {
 	}
 }
 
-func (f Forge) validate(path string, p *problems) {
+func (f Forge) validate(path string, proxies map[string]Proxy, p *problems) {
 	validateNames(p, path+".endpoints", f.Endpoints)
 	for _, name := range sortedKeys(f.Endpoints) {
 		f.Endpoints[name].validate(fmt.Sprintf("%s.endpoints.%s", path, name), path == "github", p)
@@ -159,17 +186,17 @@ func (f Forge) validate(path string, p *problems) {
 		if owner == "" || repo == "" || strings.Contains(repo, "/") {
 			p.addf("%s: repositories must be named owner/name", entityPath)
 		}
-		f.validateEntity(entityPath, f.Repositories[name], p)
+		f.validateEntity(entityPath, f.Repositories[name], proxies, p)
 	}
 	for _, name := range sortedKeys(f.Organizations) {
-		f.validateEntity(fmt.Sprintf("%s.organizations.%s", path, name), f.Organizations[name], p)
+		f.validateEntity(fmt.Sprintf("%s.organizations.%s", path, name), f.Organizations[name], proxies, p)
 	}
 	for _, name := range sortedKeys(f.Enterprises) {
 		entityPath := fmt.Sprintf("%s.enterprises.%s", path, name)
 		if f.Enterprises[name].InstallWebhook {
 			p.addf("%s.install_webhook: garm cannot install webhooks for enterprises", entityPath)
 		}
-		f.validateEntity(entityPath, f.Enterprises[name], p)
+		f.validateEntity(entityPath, f.Enterprises[name], proxies, p)
 	}
 }
 
@@ -287,7 +314,7 @@ func validateOSType(p *problems, path string, osType commonparams.OSType) {
 	}
 }
 
-func (f Forge) validateEntity(path string, e Entity, p *problems) {
+func (f Forge) validateEntity(path string, e Entity, proxies map[string]Proxy, p *problems) {
 	if e.CredentialsName == "" {
 		p.addf("%s.credentials_name: must be set", path)
 	} else if _, ok := f.Credentials[e.CredentialsName]; !ok {
@@ -310,15 +337,15 @@ func (f Forge) validateEntity(path string, e Entity, p *problems) {
 		if err := pool.Validate(); err != nil {
 			p.addf("%s: %w", poolPath, err)
 		}
-		validateNoProxy(p, poolPath, pool.ProxyID)
+		validateProxyRef(p, poolPath, proxies, pool.Proxy, pool.ProxyID)
 		validateOSType(p, poolPath, pool.OSType)
 		f.validateTemplateRef(p, poolPath, pool.Template, pool.TemplateID, pool.OSType)
 		validateOSArch(p, poolPath, pool.OSArch)
 	}
-	f.validateScaleSets(path, e, p)
+	f.validateScaleSets(path, e, proxies, p)
 }
 
-func (f Forge) validateScaleSets(path string, e Entity, p *problems) {
+func (f Forge) validateScaleSets(path string, e Entity, proxies map[string]Proxy, p *problems) {
 	for _, name := range sortedKeys(e.ScaleSets) {
 		set := e.ScaleSets[name]
 		setPath := fmt.Sprintf("%s.scale_sets.%s", path, name)
@@ -338,7 +365,7 @@ func (f Forge) validateScaleSets(path string, e Entity, p *problems) {
 		if err := set.Validate(); err != nil {
 			p.addf("%s: %w", setPath, err)
 		}
-		validateNoProxy(p, setPath, set.ProxyID)
+		validateProxyRef(p, setPath, proxies, set.Proxy, set.ProxyID)
 		validateOSType(p, setPath, set.OSType)
 		validateOSArch(p, setPath, set.OSArch)
 		f.validateTemplateRef(p, setPath, set.Template, set.TemplateID, set.OSType)
@@ -365,11 +392,13 @@ func validateOSArch(p *problems, path string, arch commonparams.OSArch) {
 	}
 }
 
-// validateNoProxy rejects the proxy of a pool or scale set at path. Proxies
-// are not managed, and the ID garm takes for one cannot be declared.
-func validateNoProxy(p *problems, path string, id *uint) {
+// validateProxyRef checks the proxy a pool or scale set at path names.
+func validateProxyRef(p *problems, path string, proxies map[string]Proxy, proxy string, id *uint) {
 	if id != nil {
-		p.addf("%s.proxy_id: must not be set, proxies are not managed yet", path)
+		p.addf("%s.proxy_id: must not be set, name the proxy in proxy instead", path)
+	}
+	if _, declared := proxies[proxy]; proxy != "" && !declared {
+		p.addf("%s.proxy: proxy %q is not declared", path, proxy)
 	}
 }
 

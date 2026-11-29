@@ -51,7 +51,7 @@ func Login(ctx context.Context, client *garm.Client, username, password string) 
 // user, which is a placeholder if it is empty: garm does not reveal it.
 // Neither does it reveal the email of the admin user, which is a
 // placeholder as well, nor secrets and the IDs of apps, which are left
-// empty.
+// empty. That includes the passwords of proxies.
 //
 // Garm accepts settings that a state file cannot declare, like a runner
 // prefix in upper case. They are exported as they are, which leaves it to
@@ -94,13 +94,31 @@ func Export(ctx context.Context, client *garm.Client, username string) (cfg *con
 		cfg.Controller.AllowInsecureGARMAgent = info.AllowInsecureGARMAgent
 	}
 
+	var proxies []params.Proxy
+	if r.managesProxies() {
+		proxies, err = client.ListProxies(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("listing proxies: %w", err)
+		}
+		cfg.Proxies = map[string]config.Proxy{}
+		for _, proxy := range proxies {
+			cfg.Proxies[proxy.Name] = config.Proxy{
+				Description: proxy.Description,
+				HTTPProxy:   proxy.HTTPProxy,
+				HTTPSProxy:  proxy.HTTPSProxy,
+				NoProxy:     proxy.NoProxy,
+				Username:    proxy.Username,
+			}
+		}
+	}
+
 	templates, err := client.ListTemplates(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing templates: %w", err)
 	}
 	for _, f := range r.forges {
 		f.shippedTemplates = slices.DeleteFunc(slices.Clone(templates), func(t params.Template) bool { return !f.isShipped(t) })
-		if err := r.exportForge(ctx, f, templates); err != nil {
+		if err := r.exportForge(ctx, f, templates, proxies); err != nil {
 			return nil, nil, err
 		}
 		switch f.typ {
@@ -114,7 +132,7 @@ func Export(ctx context.Context, client *garm.Client, username string) (cfg *con
 }
 
 // exportForge fills in what garm has for the forge.
-func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []params.Template) error {
+func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []params.Template, proxies []params.Proxy) error {
 	endpoints, err := r.client.ListEndpoints(ctx, f.typ)
 	if err != nil {
 		return fmt.Errorf("listing %s: %w", f.kind("endpoints"), err)
@@ -209,7 +227,7 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 				return fmt.Errorf("%s %s: exists on several endpoints, which a state file cannot hold",
 					f.entityKind(kind), name)
 			}
-			declared[name], err = r.exportEntity(ctx, f, kind, have, templates)
+			declared[name], err = r.exportEntity(ctx, f, kind, have, templates, proxies)
 			if err != nil {
 				return err
 			}
@@ -226,7 +244,7 @@ func (r *Reconciler) exportForge(ctx context.Context, f *forge, templates []para
 	return nil
 }
 
-func (r *Reconciler) exportEntity(ctx context.Context, f *forge, kind garm.EntityKind, have garm.Entity, templates []params.Template) (config.Entity, error) {
+func (r *Reconciler) exportEntity(ctx context.Context, f *forge, kind garm.EntityKind, have garm.Entity, templates []params.Template, proxies []params.Proxy) (config.Entity, error) {
 	name := have.FullName()
 	entity := config.Entity{
 		CredentialsName:  have.CredentialsName,
@@ -265,10 +283,12 @@ func (r *Reconciler) exportEntity(ctx context.Context, f *forge, kind garm.Entit
 		declared := poolParams(pool)
 		declared.Prefix = ""
 		declared.TemplateID = nil
+		declared.ProxyID = nil
 		declared.ExtraSpecs = extraSpecs(declared.ExtraSpecs)
 		entity.Pools[prefix] = config.Pool{
 			CreatePoolParams: declared,
 			Template:         f.templateName(templates, pool.TemplateID, pool.OSType),
+			Proxy:            proxyName(proxies, pool.ProxyID),
 		}
 	}
 
@@ -293,10 +313,12 @@ func (r *Reconciler) exportEntity(ctx context.Context, f *forge, kind garm.Entit
 		declared.Name = ""
 		declared.Prefix = set.Prefix
 		declared.TemplateID = nil
+		declared.ProxyID = nil
 		declared.ExtraSpecs = extraSpecs(declared.ExtraSpecs)
 		entity.ScaleSets[set.Name] = config.ScaleSet{
 			CreateScaleSetParams: declared,
 			Template:             f.templateName(templates, set.TemplateID, set.OSType),
+			Proxy:                proxyName(proxies, set.ProxyID),
 		}
 	}
 	return entity, nil

@@ -33,8 +33,11 @@ import (
 type Config struct {
 	Admin      Admin      `json:"admin"`
 	Controller Controller `json:"controller"`
-	GitHub     Forge      `json:"github"`
-	Gitea      Forge      `json:"gitea"`
+	// Proxies are keyed by their name. Pools and scale sets of both forges
+	// refer to them. They need garm v0.2.2.
+	Proxies map[string]Proxy `json:"proxies,omitempty"`
+	GitHub  Forge            `json:"github"`
+	Gitea   Forge            `json:"gitea"`
 }
 
 // DefaultGitHubEndpoint is the endpoint garm ships, which can be used
@@ -115,6 +118,21 @@ type Controller struct {
 	// CACertBundle holds the PEM encoded certificates that runners
 	// verify the certificate of garm with.
 	CACertBundle string `json:"ca_cert_bundle,omitempty"`
+}
+
+// Proxy is what runners need to reach the forge and garm through a proxy.
+// At least one of the URLs has to be set.
+type Proxy struct {
+	Description string `json:"description,omitempty"`
+	HTTPProxy   string `json:"http_proxy,omitempty"`
+	HTTPSProxy  string `json:"https_proxy,omitempty"`
+	// NoProxy lists the hosts, domains and networks that are reached
+	// without the proxy, separated by commas.
+	NoProxy string `json:"no_proxy,omitempty"`
+	// Username and Password authenticate against the proxy. Garm puts
+	// them into the URLs it hands to runners.
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 
 // Forge is everything declared for one forge type.
@@ -210,6 +228,9 @@ type Pool struct {
 	// the template ID garm takes. It may be a template garm ships. Garm
 	// picks one, and keeps the one a pool has, if it is empty.
 	Template string `json:"template,omitempty"`
+	// Proxy names the declared proxy the runners use, in place of the
+	// proxy ID garm takes. The runners use none if it is empty.
+	Proxy string `json:"proxy,omitempty"`
 }
 
 // ScaleSet is a set of runners that GitHub schedules jobs on. Like for
@@ -218,6 +239,8 @@ type ScaleSet struct {
 	params.CreateScaleSetParams
 	// Template names the template that installs the runners, see Pool.
 	Template string `json:"template,omitempty"`
+	// Proxy names the proxy the runners use, see Pool.
+	Proxy string `json:"proxy,omitempty"`
 }
 
 // Load reads and validates the desired state from a YAML or JSON file.

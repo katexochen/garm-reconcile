@@ -121,8 +121,10 @@ let
     pools.first = pool;
   };
 
-  # Only GARM v0.2.2 has these.
-  agentSettings = lib.optionalAttrs (lib.versionAtLeast garm.version "0.2.2") {
+  # Only GARM v0.2.2 has the agent settings of the controller and proxies.
+  isV022 = lib.versionAtLeast garm.version "0.2.2";
+
+  agentSettings = lib.optionalAttrs isV022 {
     allow_insecure_garm_agent = true;
     garm_agent_version = "v0.1.1";
   };
@@ -138,6 +140,14 @@ let
     ]
     ++ lib.attrNames agentSettings
   );
+
+  # Nothing listens where the proxy points to: the runners reach everything
+  # they need without it, which is the host.
+  proxy = {
+    http_proxy = "http://${hostIP}:3128";
+    https_proxy = "http://${hostIP}:3128";
+    no_proxy = hostIP;
+  };
 
   base = {
     admin = {
@@ -234,17 +244,19 @@ let
         };
       }
     );
-    adopted = withGitea (
-      renamed
-      // {
-        repositories."test/test" = renamed.repositories."test/test" // {
-          pools = {
-            second = movedPool;
-            adopted = pool;
+    adopted =
+      withGitea (
+        renamed
+        // {
+          repositories."test/test" = renamed.repositories."test/test" // {
+            pools = {
+              second = movedPool;
+              adopted = pool // lib.optionalAttrs isV022 { proxy = "egress"; };
+            };
           };
-        };
-      }
-    );
+        }
+      )
+      // lib.optionalAttrs isV022 { proxies.egress = proxy; };
     # Nothing but the controller itself.
     empty = removeAttrs base [ "gitea" ];
   };
@@ -443,6 +455,8 @@ in
     new_token("first")
     gitea_api("POST", "user/repos", {"name": "test", "auto_init": True})
     machine.wait_for_unit("garm.service")
+
+    is_v022 = json.loads('${builtins.toJSON isV022}')
 
     def reconcile(command, state, *flags):
         return machine.succeed(f"garm-reconcile {command} {' '.join(flags)} {states[state]}").splitlines()
@@ -712,11 +726,25 @@ in
         )
         before = pools()["adopted"]["id"]
         plan = reconcile("plan", "adopted", "-prune")
-        assert len(plan) == 1 and plan[0].startswith("update gitea pool test/test/adopted ("), f"unexpected plan: {plan}"
+        expect("proxies in the plan", plan[:-1], ["create proxy egress"] if is_v022 else [])
+        assert plan[-1].startswith("update gitea pool test/test/adopted ("), f"unexpected plan: {plan}"
         expect("apply", reconcile("apply", "adopted", "-prune"), plan)
         expect("ID of the pool", pools()["adopted"]["id"], before)
         expect("template of the pool", pool("adopted")["template_name"], "nixos")
         expect("plan after apply", reconcile("plan", "adopted", "-prune"), ["garm matches the desired state"])
+
+    if is_v022:
+        with subtest("a pool gets its runners a proxy"):
+            proxy = json.loads('${builtins.toJSON proxy}')
+            expect("proxies", [{k: p.get(k) for k in ["name", *proxy]} for p in garm("proxy list")], [{"name": "egress", **proxy}])
+            expect("proxy of the pool", pool("adopted")["proxy_name"], "egress")
+            expect("proxy of the other pool", pool("second").get("proxy_name"), None)
+            # GARM renders the proxy into the unit of the runner, which
+            # the install script fetches.
+            wait_until("waiting for a runner of adopted", lambda: unused_runner("adopted"))
+            unit = machine.succeed(f"incus exec {unused_runner('adopted')[0]} -- sh -c 'cat /run/systemd/system/actions.runner.*.service'")
+            for variable, setting in [("HTTP_PROXY", "http_proxy"), ("HTTPS_PROXY", "https_proxy"), ("NO_PROXY", "no_proxy")]:
+                assert f'Environment="{variable}={proxy[setting]}"' in unit, f"unit of the runner lacks {variable}: {unit}"
 
     with subtest("the exported state matches the controller"):
         exported = machine.succeed(
@@ -762,6 +790,7 @@ in
             "delete gitea template nixos",
             "delete gitea credentials renamed",
             "delete gitea endpoint local",
+            *(["delete proxy egress"] if is_v022 else []),
         ])
         expect("plan", reconcile("plan", "empty", "-prune"), ["garm matches the desired state"])
         expect("instances", instances(), [])

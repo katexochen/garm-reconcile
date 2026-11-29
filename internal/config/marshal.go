@@ -26,10 +26,11 @@ import (
 const AdminPasswordSecret = "garm-admin-password"
 
 // Marshal returns cfg as a YAML state file, without settings that are
-// empty. The password of the admin user and the secrets of credentials are
-// not written: they become references to secrets named after what they
-// belong to, like github-cred1-token. Webhook secrets are written as they
-// are.
+// empty. The password of the admin user, the secrets of credentials and the
+// passwords of proxies are not written: they become references to secrets
+// named after what they belong to, like github-cred1-token. A proxy gets
+// one if it has a username, as garm does not tell whether it has a password.
+// Webhook secrets are written as they are.
 func Marshal(cfg *Config) ([]byte, error) {
 	data, err := json.Marshal(cfg)
 	if err != nil {
@@ -44,6 +45,14 @@ func Marshal(cfg *Config) ([]byte, error) {
 	}
 
 	tree["admin"].(map[string]any)["password"] = secretRef(AdminPasswordSecret)
+	proxies, _ := tree["proxies"].(map[string]any)
+	for name, proxy := range proxies {
+		proxy := proxy.(map[string]any)
+		delete(proxy, "password")
+		if _, ok := proxy["username"]; ok {
+			proxy["password"] = secretRef("proxy-" + name + "-password")
+		}
+	}
 	for _, forge := range []string{"github", "gitea"} {
 		forgeTree := tree[forge].(map[string]any)
 		if len(forgeTree) == 0 {

@@ -29,6 +29,41 @@ import (
 	"github.com/katexochen/garm-reconcile/internal/garm"
 )
 
+// forges returns the types of forges with what cfg declares for them.
+func forges(cfg *config.Config) []*forge {
+	return []*forge{
+		{typ: params.GithubEndpointType, cfg: cfg.GitHub},
+		{typ: params.GiteaEndpointType, cfg: cfg.Gitea},
+	}
+}
+
+// eachDeclaredEntity calls visit with every entity cfg declares and the path
+// of its declaration, like github.organizations.my-org.
+func eachDeclaredEntity(cfg *config.Config, visit func(path string, entity config.Entity)) {
+	for _, f := range forges(cfg) {
+		for _, kind := range f.entityKinds() {
+			declared := f.declaredEntities(kind)
+			for _, name := range sortedKeys(declared) {
+				visit(fmt.Sprintf("%s.%s.%s", f.typ, section(kind), name), declared[name])
+			}
+		}
+	}
+}
+
+// section returns the name of the section that declares the entities of a
+// kind.
+func section(kind garm.EntityKind) string {
+	switch kind {
+	case garm.Repository:
+		return "repositories"
+	case garm.Organization:
+		return "organizations"
+	case garm.Enterprise:
+		return "enterprises"
+	}
+	panic("unknown entity kind " + string(kind))
+}
+
 // entityKinds returns the kinds of entities the forge has.
 func (f *forge) entityKinds() []garm.EntityKind {
 	if f.typ == params.GiteaEndpointType {

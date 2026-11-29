@@ -104,8 +104,16 @@ func TestExportedStateChangesNothing(t *testing.T) {
 	withSpecs.OSArch = "riscv64"
 	withSpecs.RunnerBootstrapTimeout = 5
 	withSpecs.ExtraSpecs = json.RawMessage(`{"extra_packages":["git"]}`)
+	withSpecs.Proxy = "egress"
 	org.Pools["specs"] = withSpecs
 	everything.GitHub.Organizations["my-org"] = org
+	everything.Proxies = map[string]config.Proxy{
+		"egress": {HTTPProxy: "http://proxy.example.com:3128", NoProxy: "localhost", Username: "garm", Password: "hunter2"},
+		"unused": {Description: "not in use", HTTPSProxy: "http://proxy.example.com:3128"},
+	}
+	giteaPool := everything.Gitea.Repositories["owner/repo"].Pools["coco"]
+	giteaPool.Proxy = "unused"
+	everything.Gitea.Repositories["owner/repo"].Pools["coco"] = giteaPool
 	everything.Controller.MinimumJobAgeBackoff = new(uint)
 	everything.Controller.GARMAgentVersion = "v0.1.1"
 	everything.Controller.AllowInsecureGARMAgent = true
@@ -149,6 +157,9 @@ func TestExportedStateChangesNothing(t *testing.T) {
 			assertEqual(t, "CA bundle", exported.Controller.CACertBundle, cfg.Controller.CACertBundle)
 			assertEqual(t, "insecure agent", exported.Controller.AllowInsecureGARMAgent, cfg.Controller.AllowInsecureGARMAgent)
 			assertEqual(t, "github templates", exported.GitHub.Templates, cfg.GitHub.Templates)
+			assertEqual(t, "proxies", len(exported.Proxies), len(cfg.Proxies))
+			assertEqual(t, "proxy of the github pool", exported.GitHub.Organizations["my-org"].Pools["specs"].Proxy, cfg.GitHub.Organizations["my-org"].Pools["specs"].Proxy)
+			assertEqual(t, "proxy of the gitea pool", exported.Gitea.Repositories["owner/repo"].Pools["coco"].Proxy, cfg.Gitea.Repositories["owner/repo"].Pools["coco"].Proxy)
 			assertEqual(t, "reserve", exported.GitHub.Credentials["main"].ReserveUsageEnabled, cfg.GitHub.Credentials["main"].ReserveUsageEnabled)
 			assertEqual(t, "reserved percentage", exported.GitHub.Credentials["main"].ReserveUsagePercentage, cfg.GitHub.Credentials["main"].ReserveUsagePercentage)
 			assertEqual(t, "gitea endpoints", exported.Gitea.Endpoints, cfg.Gitea.Endpoints)
@@ -162,6 +173,12 @@ func TestExportedStateFile(t *testing.T) {
 	cfg := desiredState()
 	delete(cfg.GitHub.Repositories, "owner/repo")
 	delete(cfg.GitHub.Enterprises, "corp")
+	cfg.Proxies = map[string]config.Proxy{
+		"egress": {HTTPProxy: "http://proxy.example.com:3128", NoProxy: "localhost", Username: "garm", Password: "hunter2"},
+	}
+	declared := pool()
+	declared.Proxy = "egress"
+	cfg.GitHub.Organizations["my-org"].Pools["coco"] = declared
 	srv := initialized(t, cfg)
 	// Of the endpoint garm ships, the state file has what differs from it.
 	srv.State(func(st *garmtest.State) { st.Endpoints[0].ToolsMetadataURL = "https://tools.example.com/releases" })
@@ -209,10 +226,18 @@ github:
           os_arch: amd64
           os_type: linux
           provider_name: incus
+          proxy: egress
           runner_bootstrap_timeout: 20
           tags:
           - coco
           - linux
+proxies:
+  egress:
+    http_proxy: http://proxy.example.com:3128
+    no_proxy: localhost
+    password:
+      _secret: proxy-egress-password
+    username: garm
 `
 	if string(data) != want {
 		t.Errorf("state file:\n%s\nwant:\n%s", data, want)

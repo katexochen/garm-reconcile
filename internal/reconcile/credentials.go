@@ -123,7 +123,7 @@ func (r *Reconciler) pruneCredentials(ctx context.Context, f *forge) error {
 		return fmt.Errorf("listing %s: %w", f.kind("credentials"), err)
 	}
 	for _, have := range existing {
-		if f.declaresCredentials(have.Name) {
+		if declares(f.cfg.Credentials, have.Name) {
 			continue
 		}
 		err := r.apply(Change{Action: Delete, Kind: f.kind("credentials"), Name: have.Name}, func() error {
@@ -134,15 +134,6 @@ func (r *Reconciler) pruneCredentials(ctx context.Context, f *forge) error {
 		}
 	}
 	return nil
-}
-
-func (f *forge) declaresCredentials(name string) bool {
-	for declared := range f.cfg.Credentials {
-		if strings.EqualFold(declared, name) {
-			return true
-		}
-	}
-	return false
 }
 
 // managesReserveUsage reports whether the share of the rate limit that the

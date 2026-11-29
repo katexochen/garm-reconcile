@@ -87,6 +87,7 @@ type run struct {
 	cfg      *config.Config
 	dryRun   bool
 	progress func(string)
+	notice   func(string)
 	// pollInterval defaults to a millisecond.
 	pollInterval time.Duration
 }
@@ -114,6 +115,7 @@ func (r run) reconciler(t *testing.T) (*reconcile.Reconciler, *[]string) {
 		DryRun:        r.dryRun,
 		Report:        func(c reconcile.Change) { changes = append(changes, c.String()) },
 		Progress:      r.progress,
+		Notice:        r.notice,
 		PollInterval:  r.pollInterval,
 		RetryInterval: time.Millisecond,
 	}), &changes
@@ -769,27 +771,35 @@ func populatedPool(t *testing.T, seed uint) params.CreatePoolParams {
 		}
 	}
 	spec.ProviderName = "incus"
-	// Proxies are not managed.
-	spec.ProxyID = nil
 	spec.OSType = []commonparams.OSType{commonparams.Linux, commonparams.Windows}[seed%2]
 	spec.OSArch = []commonparams.OSArch{commonparams.Amd64, commonparams.Arm64}[seed%2]
 	return spec
+}
+
+// populatedProxies returns the proxies that the pools and scale sets with
+// every field set refer to, which differ by seed.
+func populatedProxies() map[string]config.Proxy {
+	return map[string]config.Proxy{
+		"proxy-1": {HTTPProxy: "http://one.example.com:3128"},
+		"proxy-2": {HTTPProxy: "http://two.example.com:3128"},
+	}
 }
 
 // TestEnsureCoversAllPoolFields fails when garm adds a field to pools that
 // reconciling does not read back or does not update.
 func TestEnsureCoversAllPoolFields(t *testing.T) {
 	cfg := desiredState()
-	cfg.GitHub.Organizations["my-org"].Pools["coco"] = config.Pool{CreatePoolParams: populatedPool(t, 1)}
+	cfg.Proxies = populatedProxies()
+	cfg.GitHub.Organizations["my-org"].Pools["coco"] = config.Pool{CreatePoolParams: populatedPool(t, 1), Proxy: "proxy-1"}
 	srv := initialized(t, cfg)
 
 	changes := run{srv: srv, cfg: cfg}.ensure(t)
 	assertEqual(t, "changes after creating the pool", changes, nil)
 
-	cfg.GitHub.Organizations["my-org"].Pools["coco"] = config.Pool{CreatePoolParams: populatedPool(t, 2)}
+	cfg.GitHub.Organizations["my-org"].Pools["coco"] = config.Pool{CreatePoolParams: populatedPool(t, 2), Proxy: "proxy-2"}
 	fields := jsonNames(reflect.TypeFor[params.CreatePoolParams]())
 	fields = slices.DeleteFunc(fields, func(name string) bool {
-		return slices.Contains([]string{"runner_prefix", "provider_name", "proxy_id"}, name)
+		return slices.Contains([]string{"runner_prefix", "provider_name"}, name)
 	})
 	slices.Sort(fields)
 	changes = run{srv: srv, cfg: cfg}.ensure(t)

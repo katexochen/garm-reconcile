@@ -230,7 +230,7 @@ func TestAgainstGarm(t *testing.T) {
 		}
 
 		// What garm has can be exported and is the desired state again.
-		for _, secret := range []string{"garm-admin-password", "github-main-token", "github-renamed-token", "github-reserved-token", "gitea-main-token"} {
+		for _, secret := range []string{"garm-admin-password", "github-main-token", "github-renamed-token", "github-reserved-token", "gitea-main-token", "proxy-egress-password"} {
 			writeFile(t, credentials, secret, "ghp_0000000000000000000000000000000000\n")
 		}
 		writeFile(t, credentials, "garm-admin-password", adminPassword+"\n")
@@ -395,6 +395,32 @@ delete gitea endpoint local
 	} else {
 		refused("controller.allow_insecure_garm_agent", "controller.garm_agent_version")
 		change(agent, "")
+		reconcile(state, "")
+	}
+
+	const proxy = `proxies:
+  egress:
+    description: the way out
+    http_proxy: http://127.0.0.1:3128
+    no_proxy: localhost,127.0.0.1
+    username: garm
+    password: {_secret: github-token}
+`
+	const poolProxy = "          proxy: egress\n"
+	change("github:\n", proxy+"github:\n")
+	change("          provider_name: incus\n", "          provider_name: incus\n"+poolProxy)
+	if hasV022 {
+		reconcile(state, "create proxy egress\nupdate github pool my-org/coco (proxy_id)\n")
+		change("    http_proxy: http://127.0.0.1:3128\n", "    https_proxy: socks5://127.0.0.1:1080\n")
+		change("    username: garm\n    password: {_secret: github-token}\n", "")
+		reconcile(state, "update proxy egress (http_proxy, https_proxy, username)\n")
+		change("proxies:\n  egress:\n    description: the way out\n    https_proxy: socks5://127.0.0.1:1080\n    no_proxy: localhost,127.0.0.1\n", "")
+		change(poolProxy, "")
+		reconcile(state, "update github pool my-org/coco (proxy_id)\ndelete proxy egress\n")
+	} else {
+		refused("proxies.egress", "github.organizations.my-org.pools.coco.proxy")
+		change(proxy, "")
+		change(poolProxy, "")
 		reconcile(state, "")
 	}
 

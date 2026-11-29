@@ -181,6 +181,13 @@ var settingsOfV022 = []struct {
 		}
 		return archs["mainframe"] == "s390x" && archs["riscv"] == "riscv64" && archs["power"] == "ppc64le"
 	},
+}, {
+	cfg:      withProxy,
+	settings: []string{"proxies.egress", "github.organizations.my-org.pools.coco.proxy", "github.organizations.my-org.scale_sets.coco-set.proxy"},
+	applied: func(st *garmtest.State) bool {
+		return len(st.Proxies) == 1 && st.Proxies[0].Name == "egress" &&
+			st.Pools[0].ProxyID == st.Proxies[0].ID && st.ScaleSets[0].ProxyID == st.Proxies[0].ID
+	},
 }}
 
 // releasesWithoutV022 are versions of garm that are not known to be of
@@ -202,7 +209,7 @@ var whyNotV022 = map[string]string{
 // entity, and an architecture does whichever of the new ones it is.
 func settingKinds(settings []string) []string {
 	entity := regexp.MustCompile(`^\w+\.(repositories|organizations|enterprises)\.[^.]+\.`)
-	name := regexp.MustCompile(`\b(endpoints|credentials|pools|scale_sets)\.[^.]+`)
+	name := regexp.MustCompile(`\b(proxies|endpoints|credentials|pools|scale_sets)\.[^.]+`)
 	arch := regexp.MustCompile(`\.os_arch .*$`)
 	var kinds []string
 	for _, setting := range settings {
@@ -219,21 +226,30 @@ func settingKinds(settings []string) []string {
 var requirementsOfEverything = []string{
 	"controller.allow_insecure_garm_agent",
 	"controller.garm_agent_version",
-	"gitea.enterprises.name.pools.name.os_arch riscv64",
-	"gitea.enterprises.name.scale_sets.name.os_arch riscv64",
 	"gitea.organizations.name.pools.name.os_arch riscv64",
+	"gitea.organizations.name.pools.name.proxy",
 	"gitea.organizations.name.scale_sets.name.os_arch riscv64",
+	"gitea.organizations.name.scale_sets.name.proxy",
 	"gitea.repositories.name.pools.name.os_arch riscv64",
+	"gitea.repositories.name.pools.name.proxy",
 	"gitea.repositories.name.scale_sets.name.os_arch riscv64",
+	"gitea.repositories.name.scale_sets.name.proxy",
 	"github.credentials.name.reserve_usage_enabled",
 	"github.credentials.name.reserve_usage_percentage",
 	"github.endpoints.name.tools_metadata_url",
 	"github.enterprises.name.pools.name.os_arch riscv64",
+	"github.enterprises.name.pools.name.proxy",
 	"github.enterprises.name.scale_sets.name.os_arch riscv64",
+	"github.enterprises.name.scale_sets.name.proxy",
 	"github.organizations.name.pools.name.os_arch riscv64",
+	"github.organizations.name.pools.name.proxy",
 	"github.organizations.name.scale_sets.name.os_arch riscv64",
+	"github.organizations.name.scale_sets.name.proxy",
 	"github.repositories.name.pools.name.os_arch riscv64",
+	"github.repositories.name.pools.name.proxy",
 	"github.repositories.name.scale_sets.name.os_arch riscv64",
+	"github.repositories.name.scale_sets.name.proxy",
+	"proxies.name",
 }
 
 // A setting that stops requiring its release, wherever it is declared,

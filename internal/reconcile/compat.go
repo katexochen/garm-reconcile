@@ -104,6 +104,9 @@ func requirements(cfg *config.Config) []requirement {
 	if cfg.Controller.GARMAgentVersion != "" {
 		require(releaseV022, "controller.garm_agent_version")
 	}
+	for _, name := range sortedKeys(cfg.Proxies) {
+		require(releaseV022, "proxies.%s", name)
+	}
 	for _, name := range sortedKeys(cfg.GitHub.Endpoints) {
 		if cfg.GitHub.Endpoints[name].ToolsMetadataURL != "" {
 			require(releaseV022, "github.endpoints.%s.tools_metadata_url", name)
@@ -118,34 +121,24 @@ func requirements(cfg *config.Config) []requirement {
 			require(releaseV022, "github.credentials.%s.reserve_usage_percentage", name)
 		}
 	}
-	for _, f := range []struct {
-		name string
-		cfg  config.Forge
-	}{{"github", cfg.GitHub}, {"gitea", cfg.Gitea}} {
-		for _, entities := range []struct {
-			name     string
-			declared map[string]config.Entity
-		}{
-			{"repositories", f.cfg.Repositories},
-			{"organizations", f.cfg.Organizations},
-			{"enterprises", f.cfg.Enterprises},
-		} {
-			for _, name := range sortedKeys(entities.declared) {
-				entity := entities.declared[name]
-				path := fmt.Sprintf("%s.%s.%s", f.name, entities.name, name)
-				for _, prefix := range sortedKeys(entity.Pools) {
-					if arch := entity.Pools[prefix].OSArch; config.OSArchSinceV022(arch) {
-						require(releaseV022, "%s.pools.%s.os_arch %s", path, prefix, arch)
-					}
-				}
-				for _, set := range sortedKeys(entity.ScaleSets) {
-					if arch := entity.ScaleSets[set].OSArch; config.OSArchSinceV022(arch) {
-						require(releaseV022, "%s.scale_sets.%s.os_arch %s", path, set, arch)
-					}
-				}
+	eachDeclaredEntity(cfg, func(path string, entity config.Entity) {
+		for _, prefix := range sortedKeys(entity.Pools) {
+			if arch := entity.Pools[prefix].OSArch; config.OSArchSinceV022(arch) {
+				require(releaseV022, "%s.pools.%s.os_arch %s", path, prefix, arch)
+			}
+			if entity.Pools[prefix].Proxy != "" {
+				require(releaseV022, "%s.pools.%s.proxy", path, prefix)
 			}
 		}
-	}
+		for _, set := range sortedKeys(entity.ScaleSets) {
+			if arch := entity.ScaleSets[set].OSArch; config.OSArchSinceV022(arch) {
+				require(releaseV022, "%s.scale_sets.%s.os_arch %s", path, set, arch)
+			}
+			if entity.ScaleSets[set].Proxy != "" {
+				require(releaseV022, "%s.scale_sets.%s.proxy", path, set)
+			}
+		}
+	})
 	return required
 }
 

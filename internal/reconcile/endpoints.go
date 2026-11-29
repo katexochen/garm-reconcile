@@ -48,7 +48,7 @@ func (r *Reconciler) ensureEndpoints(ctx context.Context, f *forge) error {
 				return strings.EqualFold(c.Endpoint.Name, name)
 			})
 			err = r.updateEndpoint(ctx, f, name, want, existing[idx], inUse)
-		case f.declaresEndpoint(name) || f.usesEndpoint(name):
+		case declares(f.cfg.Endpoints, name) || f.usesEndpoint(name):
 			create := garm.CreateEndpointParams{
 				Name:             name,
 				Description:      want.Description,
@@ -82,7 +82,7 @@ func (r *Reconciler) endpoints(f *forge) map[string]config.Endpoint {
 		return f.cfg.Endpoints
 	}
 	endpoints := r.cfg.GitHubEndpoints()
-	if !f.declaresEndpoint(config.DefaultGitHubEndpoint) {
+	if !declares(f.cfg.Endpoints, config.DefaultGitHubEndpoint) {
 		endpoints[config.DefaultGitHubEndpoint] = config.DefaultGitHubEndpointSettings()
 	}
 	return endpoints
@@ -103,7 +103,7 @@ func (f *forge) usesEndpoint(name string) bool {
 func (r *Reconciler) updateEndpoint(ctx context.Context, f *forge, name string, want config.Endpoint, have params.ForgeEndpoint, inUse bool) error {
 	update := garm.UpdateEndpointParams{Description: &want.Description}
 	instead := "declare a new endpoint instead"
-	if !f.declaresEndpoint(name) {
+	if !declares(f.cfg.Endpoints, name) {
 		instead = "declare the endpoint the way it is instead, as export writes it"
 	}
 	var fields []string
@@ -165,7 +165,7 @@ func (r *Reconciler) pruneEndpoints(ctx context.Context, f *forge) error {
 	for _, have := range existing {
 		// The endpoint garm ships is never deleted: not declared, it is
 		// the one garm ships.
-		if f.declaresEndpoint(have.Name) || (f.typ == params.GithubEndpointType && config.IsDefaultGitHubEndpoint(have.Name)) {
+		if declares(f.cfg.Endpoints, have.Name) || (f.typ == params.GithubEndpointType && config.IsDefaultGitHubEndpoint(have.Name)) {
 			continue
 		}
 		err := r.apply(Change{Action: Delete, Kind: f.kind("endpoint"), Name: have.Name}, func() error {
@@ -176,15 +176,6 @@ func (r *Reconciler) pruneEndpoints(ctx context.Context, f *forge) error {
 		}
 	}
 	return nil
-}
-
-func (f *forge) declaresEndpoint(name string) bool {
-	for declared := range f.cfg.Endpoints {
-		if strings.EqualFold(declared, name) {
-			return true
-		}
-	}
-	return false
 }
 
 // managesToolsMetadataURL reports whether the tools metadata URL of the

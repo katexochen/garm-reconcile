@@ -261,6 +261,28 @@ var withToolsMetadataURL = strings.Replace(desiredState, "github:\n", `github:
       tools_metadata_url: https://ghes.example.com/releases
 `, 1)
 
+// What -prune keeps although it is not declared is not a change, and is
+// reported apart from them.
+func TestPlanAndApplyReportProxyThatIsKept(t *testing.T) {
+	srv := garmtest.NewServer(t)
+	path := setup(t, desiredState)
+	mustExecute(t, "apply", "-url", srv.URL, path)
+	srv.State(func(st *garmtest.State) {
+		st.Proxies = []*params.Proxy{{ID: 1000, Name: "egress", HTTPProxy: "http://proxy.example.com:3128"}}
+		st.Pools = append(st.Pools, &params.Pool{ID: "pool-of-instance", ForgeInstanceID: "instance", ProxyID: 1000})
+	})
+
+	const kept = "keeping proxy egress, which is not declared but used by a pool that garm-reconcile does not manage\n"
+	stdout, stderr, err := execute(t, "plan", "-url", srv.URL, "-prune", path)
+	if err != nil || stdout != "garm matches the desired state\n" || stderr != kept {
+		t.Errorf("plan -prune printed %q and %q, %v", stdout, stderr, err)
+	}
+	stdout, stderr, err = execute(t, "apply", "-url", srv.URL, "-prune", path)
+	if err != nil || stdout != "" || stderr != kept {
+		t.Errorf("apply -prune printed %q and %q, %v", stdout, stderr, err)
+	}
+}
+
 func TestSettingThatGarmLacks(t *testing.T) {
 	srv := garmtest.NewServer(t)
 	srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.1" })

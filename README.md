@@ -49,6 +49,14 @@ controller:
   minimum_job_age_backoff: 30 # optional, 0 for no backoff
   garm_agent_version: v0.1.1 # optional, requires garm v0.2.2
 
+proxies: # optional, requires garm v0.2.2
+  egress:
+    http_proxy: http://proxy.example.com:3128
+    https_proxy: http://proxy.example.com:3128
+    no_proxy: localhost,10.0.0.0/8
+    username: garm
+    password: { _secret: /run/secrets/proxy-password }
+
 github:
   credentials:
     cred1:
@@ -93,6 +101,7 @@ github:
           max_runners: 2
           enabled: true
           template: custom
+          proxy: egress
       scale_sets:
         linux-set:
           provider_name: incus
@@ -137,8 +146,8 @@ Entities take `credentials_name`, `webhook_secret`, `pool_balancer_type`,
 generated when an entity is created without one.
 
 Pools take the fields of garm's request to create a pool, except for
-`runner_prefix`, `template_id` and `proxy_id`. Proxies are not managed: the
-proxy of a pool or scale set is left as it is.
+`runner_prefix`, `template_id` and `proxy_id`. They name their template in
+`template` and their proxy in `proxy`.
 
 The `os_arch` of a pool or scale set is `amd64`, `arm64` or `arm`. `ppc64le`,
 `s390x` and `riscv64` require garm v0.2.2.
@@ -224,7 +233,8 @@ new pool, and the existing one is deleted by `-prune`.
 
 Scale sets take the fields of garm's request to create a scale set, except for
 `name`, which is the name they are declared under, `scale_set_id` and
-`proxy_id`. Like pools, they name their template in `template`.
+`proxy_id`. Like pools, they name their template in `template` and their proxy
+in `proxy`.
 
 garm cannot change `provider_name` and `labels` of a scale set, and
 `disable_update` only since v0.2.2. Changing them is an error. Declare the
@@ -249,6 +259,33 @@ Templates that garm ships are never changed or deleted. Templates that exist
 in garm without being declared cannot be used, as `-prune` deletes them. The OS
 type of a template cannot be changed.
 
+### Proxies
+
+A proxy is how runners reach the forge and garm from a network without direct
+access. Pools and scale sets of both forges name theirs in `proxy`, which has
+to be declared. Without `proxy`, they have none: a proxy that was set by hand
+is removed. Proxies require garm v0.2.2.
+
+Proxies take `description`, `http_proxy`, `https_proxy`, `no_proxy`,
+`username` and `password`. At least one of the URLs is required. They have the
+scheme `http`, `https` or `socks5` and carry no credentials, which garm adds
+from `username` and `password`. The templates garm ships pass the proxy on to
+the runner, a declared template has to do so itself.
+
+garm does not tell whether a proxy has a password. A proxy that declares a
+`username` and no `password` therefore has its password removed on every
+`apply`, which `plan` does not show.
+
+Runners keep the proxy they were created with. Giving a pool or scale set
+another proxy or none marks its runners as outdated, which
+`garm-cli pool runner rotate --outdated` and
+`garm-cli scaleset runner rotate --outdated` replace. A change to the settings
+of a proxy does not, and neither does another template.
+
+`-prune` keeps a proxy that is not declared while a pool of a forge instance
+uses it, as garm-reconcile does not manage those pools. `plan` and `apply`
+say so on stderr.
+
 ### Secrets
 
 Any string can be replaced with `{ _secret: <path> }`, and is then read from
@@ -258,10 +295,11 @@ are resolved against `$CREDENTIALS_DIRECTORY`, which systemd sets for services
 that use `LoadCredential=`.
 
 garm never returns secrets, so garm-reconcile cannot tell whether one changed.
-It sends the secrets of credentials and declared webhook secrets on every
-`apply`. The admin password is only used to create the admin user of a new
-controller and to log in. Changing it afterwards is not supported, but garm
-v0.2.2 can reset it with `garm admin password-reset`.
+It sends the secrets of credentials, declared webhook secrets and the
+passwords of proxies that have a `username` on every `apply`. The admin
+password is only used to create the admin user of a new controller and to log
+in. Changing it afterwards is not supported, but garm v0.2.2 can reset it with
+`garm admin password-reset`.
 
 ### What is not declared
 
@@ -278,7 +316,7 @@ desired state is an error.
 1. It creates and updates everything that is declared. On a new controller it
    creates the admin user first.
 2. With `-prune`, it deletes pools, scale sets, entities, templates,
-   credentials and endpoints that are not declared.
+   credentials, endpoints and proxies that are not declared.
 
 A pool or scale set that has runners cannot be deleted. garm-reconcile disables
 it, removes its idle runners and waits for the remaining ones to finish their
@@ -308,9 +346,13 @@ uses the URL and token of its active profile, or of the one named with
 
 garm keeps some things to itself, which have to be filled in:
 
-- Secrets. The state file references them by name: `garm-admin-password`, and
-  for credentials `<forge>-<name>-token` or `<forge>-<name>-private-key`.
-  Provide these files in `$CREDENTIALS_DIRECTORY`, or replace the references.
+- Secrets. The state file references them by name: `garm-admin-password`,
+  for credentials `<forge>-<name>-token` or `<forge>-<name>-private-key`, and
+  for proxies `proxy-<name>-password`. Provide these files in
+  `$CREDENTIALS_DIRECTORY`, or replace the references. A proxy with a
+  username gets a reference whether it has a password or not, as garm does not
+  tell. Only remove the reference of a proxy that has none: without it, the
+  next `apply` removes the password garm has, and `plan` does not show that.
 - The email of the admin user, which is exported as the placeholder
   `<fill in: the email of the admin user>`. So is the name of the admin user
   when a profile of `garm-cli` is used, which only holds a token. `validate`,
@@ -362,8 +404,8 @@ setting, it is reset to garm's default wherever it is not declared, so run
 them are settings of the [controller](#controller), like
 `garm_agent_releases_url` and `enable_agent_tools_sync`, of
 [endpoints](#endpoints), like `use_internal_tools_metadata`, including the
-`github.com` endpoint that garm ships, and of GitHub
-[credentials](#credentials). Of these:
+`github.com` endpoint that garm ships, of GitHub [credentials](#credentials)
+and [proxies](#proxies). Of these:
 
 - Removing the CA bundle of the controller keeps new runners from trusting
   garm, as every runner is handed the bundle when it is set up.
@@ -372,6 +414,10 @@ them are settings of the [controller](#controller), like
   credentials use it, `plan` and `apply` fail until it is declared.
 - On garm v0.2.2, GitHub credentials lose the rate limit they reserve unless
   they declare `reserve_usage_enabled` and `reserve_usage_percentage`.
+- On garm v0.2.2, a pool or scale set loses the proxy it was given by hand
+  unless it declares one, and `-prune` deletes the proxies that are not
+  declared. Run `export` before the first `apply` to see what a controller has
+  of them, and declare what is to stay.
 
 A [template](#templates) whose data does not parse is an error of `validate`,
 `plan` and `apply`, also where garm v0.2.1 would take it.

@@ -115,6 +115,25 @@ func TestValidate(t *testing.T) {
 			t.Errorf("template %q rejected: %v", data, err)
 		}
 	}
+	withProxy := func(proxy Proxy) func(*Config) {
+		return func(c *Config) { c.Proxies = map[string]Proxy{"egress": proxy} }
+	}
+	for _, proxy := range []Proxy{
+		{HTTPProxy: "http://proxy.example.com:3128"},
+		{HTTPSProxy: "socks5://proxy.example.com:1080", Username: "garm"},
+		{
+			Description: "the way out", HTTPProxy: "http://proxy.example.com:3128", HTTPSProxy: "https://proxy.example.com:3129",
+			NoProxy: "localhost,10.0.0.0/8", Username: "garm", Password: "hunter2",
+		},
+	} {
+		cfg := validConfig()
+		withProxy(proxy)(cfg)
+		withPool("coco", func(p *Pool) { p.Proxy = "egress" })(cfg)
+		withScaleSet(func(s *ScaleSet) { s.Proxy = "egress" })(cfg)
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("proxy %+v rejected: %v", proxy, err)
+		}
+	}
 	for _, version := range []string{"", "latest", " latest ", "v0.1.1", "0.1.1", "v1.0.0-rc1"} {
 		cfg := validConfig()
 		cfg.Controller.GARMAgentVersion = version
@@ -253,9 +272,56 @@ func TestValidate(t *testing.T) {
 			change:  withPool("coco", func(p *Pool) { id := uint(1); p.TemplateID = &id }),
 			wantErr: "github.organizations.my-org.pools.coco.template_id: must not be set",
 		},
-		"pool with proxy": {
+		"pool with proxy ID": {
 			change:  withPool("coco", func(p *Pool) { id := uint(1); p.ProxyID = &id }),
-			wantErr: "github.organizations.my-org.pools.coco.proxy_id: must not be set, proxies are not managed yet",
+			wantErr: "github.organizations.my-org.pools.coco.proxy_id: must not be set, name the proxy in proxy instead",
+		},
+		"pool with proxy that is not declared": {
+			change: func(c *Config) {
+				withProxy(Proxy{HTTPProxy: "http://proxy.example.com:3128"})(c)
+				withPool("coco", func(p *Pool) { p.Proxy = "Egress" })(c)
+			},
+			wantErr: `github.organizations.my-org.pools.coco.proxy: proxy "Egress" is not declared`,
+		},
+		"proxy without URL": {
+			change:  withProxy(Proxy{NoProxy: "localhost"}),
+			wantErr: "proxies.egress: at least one of http_proxy or https_proxy must be set",
+		},
+		"proxy with unknown scheme": {
+			change:  withProxy(Proxy{HTTPProxy: "ftp://proxy.example.com"}),
+			wantErr: `proxies.egress: invalid proxy URL scheme "ftp"; supported schemes are http, https and socks5`,
+		},
+		"proxy without scheme": {
+			change:  withProxy(Proxy{HTTPSProxy: "proxy.example.com:3128"}),
+			wantErr: "proxies.egress: invalid proxy URL",
+		},
+		"proxy without host": {
+			change:  withProxy(Proxy{HTTPProxy: "http://proxy.example.com:3128", HTTPSProxy: "http://"}),
+			wantErr: `proxies.egress: invalid proxy URL: "http://"; missing host`,
+		},
+		"proxy with credentials in the URL": {
+			change:  withProxy(Proxy{HTTPProxy: "http://garm:hunter2@proxy.example.com:3128"}),
+			wantErr: "proxies.egress: proxy URLs must not embed credentials; use the username and password fields instead",
+		},
+		"proxy with password but no username": {
+			change:  withProxy(Proxy{HTTPProxy: "http://proxy.example.com:3128", Password: "hunter2"}),
+			wantErr: "proxies.egress: password cannot be set without a username",
+		},
+		"proxies that only differ in case": {
+			change: func(c *Config) {
+				c.Proxies = map[string]Proxy{"egress": {HTTPProxy: "http://a.example.com"}, "Egress": {HTTPProxy: "http://b.example.com"}}
+			},
+			wantErr: "proxies: Egress and egress only differ in case",
+		},
+		"proxy without name": {
+			change:  func(c *Config) { c.Proxies = map[string]Proxy{"": {HTTPProxy: "http://proxy.example.com"}} },
+			wantErr: "proxies: names must not be empty",
+		},
+		"proxy with a name garm has no room for": {
+			change: func(c *Config) {
+				c.Proxies = map[string]Proxy{strings.Repeat("x", 65): {HTTPProxy: "http://proxy.example.com"}}
+			},
+			wantErr: ": names must not be longer than 64 characters",
 		},
 		"pool with template for another OS": {
 			change: func(c *Config) {
@@ -288,9 +354,13 @@ func TestValidate(t *testing.T) {
 			change:  withScaleSet(func(s *ScaleSet) { id := uint(1); s.TemplateID = &id }),
 			wantErr: "github.organizations.my-org.scale_sets.coco-set.template_id: must not be set",
 		},
-		"scale set with proxy": {
+		"scale set with proxy ID": {
 			change:  withScaleSet(func(s *ScaleSet) { id := uint(1); s.ProxyID = &id }),
-			wantErr: "github.organizations.my-org.scale_sets.coco-set.proxy_id: must not be set, proxies are not managed yet",
+			wantErr: "github.organizations.my-org.scale_sets.coco-set.proxy_id: must not be set, name the proxy in proxy instead",
+		},
+		"scale set with proxy that is not declared": {
+			change:  withScaleSet(func(s *ScaleSet) { s.Proxy = "egress" }),
+			wantErr: `github.organizations.my-org.scale_sets.coco-set.proxy: proxy "egress" is not declared`,
 		},
 		"scale set without architecture": {
 			change:  withScaleSet(func(s *ScaleSet) { s.OSArch = "" }),

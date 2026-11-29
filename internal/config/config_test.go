@@ -313,6 +313,23 @@ func TestFileSecrets(t *testing.T) {
 	}
 }
 
+func TestMarshalKeepsPasswordsOfProxiesOut(t *testing.T) {
+	cfg := &Config{Proxies: map[string]Proxy{
+		"egress": {HTTPProxy: "http://proxy.example.com:3128", Username: "garm", Password: "hunter2"},
+		"broken": {HTTPProxy: "http://proxy.example.com:3128", Password: "hunter3"},
+	}}
+	data, err := Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "hunter") || strings.Count(string(data), "password:") != 2 {
+		t.Errorf("Marshal() = %s, want a reference for the proxy with a username and no password", data)
+	}
+	if !strings.Contains(string(data), "_secret: proxy-egress-password") {
+		t.Errorf("Marshal() = %s, want the reference proxy-egress-password", data)
+	}
+}
+
 // TestReadmeExample checks that the desired state the README shows is valid.
 func TestReadmeExample(t *testing.T) {
 	readme, err := os.ReadFile("../../README.md")
