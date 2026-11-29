@@ -286,6 +286,9 @@ func testPools(t *testing.T, client *garm.Client, srv *garmtest.Server, kind gar
 	if pool.MaxRunners != 4 {
 		t.Errorf("max_runners after update = %d, want 4", pool.MaxRunners)
 	}
+	if err := client.UpdatePool(ctx, pool.ID, params.UpdatePoolParams{ProxyID: ptr(uint(1000))}); !garm.IsBadRequest(err) {
+		t.Errorf("UpdatePool() with a proxy that does not exist: error = %v, want a bad request", err)
+	}
 
 	srv.State(func(st *garmtest.State) {
 		st.Instances = append(st.Instances,
@@ -392,6 +395,78 @@ func TestTemplates(t *testing.T) {
 	}
 	if _, err := client.GetTemplate(ctx, created.ID); !garm.IsNotFound(err) {
 		t.Errorf("GetTemplate() after delete: error = %v, want not found", err)
+	}
+}
+
+func TestProxies(t *testing.T) {
+	ctx := context.Background()
+	client, srv := configuredClient(t)
+
+	created, err := client.CreateProxy(ctx, params.CreateProxyParams{
+		Name: "egress", HTTPProxy: "http://proxy.example.com:3128", Username: "garm", Password: "hunter2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CreateProxy(ctx, params.CreateProxyParams{Name: "Egress", HTTPSProxy: "http://proxy.example.com:3128"})
+	if err == nil || !strings.Contains(err.Error(), "a proxy already exists with the specified name") {
+		t.Errorf("CreateProxy() with a taken name = %v, want a conflict", err)
+	}
+	proxies, err := client.ListProxies(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(proxies) != 1 || proxies[0].ID != created.ID || proxies[0].Username != "garm" || proxies[0].Password != "" {
+		t.Fatalf("ListProxies() = %+v, want the created proxy without its password", proxies)
+	}
+
+	// Garm does not remove the username from a proxy that keeps its
+	// password.
+	err = client.UpdateProxy(ctx, created.ID, params.UpdateProxyParams{Username: ptr("")})
+	if !garm.IsBadRequest(err) {
+		t.Errorf("UpdateProxy() without username: error = %v, want a bad request", err)
+	}
+	update := params.UpdateProxyParams{HTTPProxy: ptr(""), HTTPSProxy: ptr("http://other.example.com:3128"), Username: ptr(""), Password: ptr("")}
+	if err := client.UpdateProxy(ctx, created.ID, update); err != nil {
+		t.Fatal(err)
+	}
+	srv.State(func(st *garmtest.State) {
+		want := params.Proxy{ID: created.ID, Name: "egress", HTTPSProxy: "http://other.example.com:3128"}
+		if got := *st.Proxies[0]; got != want {
+			t.Errorf("proxy after update = %+v, want %+v", got, want)
+		}
+	})
+	err = client.UpdateProxy(ctx, created.ID, params.UpdateProxyParams{HTTPSProxy: ptr("")})
+	if !garm.IsBadRequest(err) {
+		t.Errorf("UpdateProxy() without URLs: error = %v, want a bad request", err)
+	}
+
+	// A pool of a forge instance, which is only listed with all pools.
+	srv.State(func(st *garmtest.State) {
+		st.Pools = append(st.Pools, &params.Pool{ID: "pool-of-instance", ForgeInstanceID: "instance", ProxyID: created.ID, ProxyName: "egress"})
+	})
+	pools, err := client.ListPools(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pools) != 1 || pools[0].ProxyID != created.ID || pools[0].ProxyName != "" {
+		t.Fatalf("ListPools() = %+v, want the pool with the ID of its proxy", pools)
+	}
+	if err := client.DeleteProxy(ctx, created.ID); !garm.IsBadRequest(err) {
+		t.Errorf("DeleteProxy() of a proxy in use: error = %v, want a bad request", err)
+	}
+	srv.State(func(st *garmtest.State) { st.Pools = nil })
+	if err := client.DeleteProxy(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if proxies, err := client.ListProxies(ctx); err != nil || len(proxies) != 0 {
+		t.Errorf("ListProxies() after delete = %+v, %v, want none", proxies, err)
+	}
+
+	// Garm v0.2.1 has no proxies.
+	srv.State(func(st *garmtest.State) { st.Controller.Version = "v0.2.1" })
+	if _, err := client.ListProxies(ctx); !garm.IsNotFound(err) {
+		t.Errorf("ListProxies() with garm v0.2.1: error = %v, want not found", err)
 	}
 }
 

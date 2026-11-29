@@ -50,10 +50,13 @@ type State struct {
 	Endpoints   []*params.ForgeEndpoint
 	Credentials []*Credentials
 	Templates   []*params.Template
-	Entities    map[garm.EntityKind][]*Entity
-	Pools       []*params.Pool
-	ScaleSets   []*params.ScaleSet
-	Instances   []*params.Instance
+	// Proxies include the passwords garm never returns. The controller
+	// only has them if its version is of a release that does.
+	Proxies   []*params.Proxy
+	Entities  map[garm.EntityKind][]*Entity
+	Pools     []*params.Pool
+	ScaleSets []*params.ScaleSet
+	Instances []*params.Instance
 	// ManageWebhooks is whether the controller is configured to manage
 	// webhooks. Without it, garm does not serve the webhook endpoints.
 	ManageWebhooks bool
@@ -160,6 +163,10 @@ func NewServer(t *testing.T) *Server {
 	mux.Handle("GET /api/v1/templates/{id}", s.route(configured, (*State).getTemplate))
 	mux.Handle("PUT /api/v1/templates/{id}", s.route(configured, (*State).updateTemplate))
 	mux.Handle("DELETE /api/v1/templates/{id}", s.route(configured, (*State).deleteTemplate))
+	mux.Handle("GET /api/v1/proxies", s.route(configured, proxies((*State).listProxies)))
+	mux.Handle("POST /api/v1/proxies", s.route(configured, proxies((*State).createProxy)))
+	mux.Handle("PUT /api/v1/proxies/{id}", s.route(configured, proxies((*State).updateProxy)))
+	mux.Handle("DELETE /api/v1/proxies/{id}", s.route(configured, proxies((*State).deleteProxy)))
 	for kind, collection := range map[garm.EntityKind]string{
 		garm.Repository:   "repositories",
 		garm.Organization: "organizations",
@@ -176,6 +183,7 @@ func NewServer(t *testing.T) *Server {
 		mux.Handle("GET "+prefix+"/{id}/scalesets", s.route(configured, listEntityScaleSets(kind)))
 		mux.Handle("POST "+prefix+"/{id}/scalesets", s.route(configured, createEntityScaleSet(kind)))
 	}
+	mux.Handle("GET /api/v1/pools", s.route(configured, (*State).listPools))
 	mux.Handle("GET /api/v1/pools/{id}", s.route(configured, (*State).getPool))
 	mux.Handle("PUT /api/v1/pools/{id}", s.route(configured, (*State).updatePool))
 	mux.Handle("DELETE /api/v1/pools/{id}", s.route(configured, (*State).deletePool))
@@ -726,6 +734,123 @@ func (st *State) deleteTemplate(r *http.Request) (any, error) {
 	return nil, nil
 }
 
+// proxies serves an endpoint that garm has for proxies since v0.2.2. A
+// controller of another version answers like garm does on paths it does not
+// serve.
+func proxies(handle handler) handler {
+	return func(st *State, r *http.Request) (any, error) {
+		if !st.isV022() {
+			return nil, &apiError{http.StatusNotFound, "Not found", "Resource not found"}
+		}
+		return handle(st, r)
+	}
+}
+
+func (st *State) listProxies(_ *http.Request) (any, error) {
+	proxies := []params.Proxy{}
+	for _, p := range st.Proxies {
+		proxies = append(proxies, *p)
+	}
+	return proxies, nil
+}
+
+func (st *State) proxyByID(id string) *params.Proxy {
+	for _, p := range st.Proxies {
+		if formatID(p.ID) == id {
+			return p
+		}
+	}
+	return nil
+}
+
+func (st *State) createProxy(r *http.Request) (any, error) {
+	create, err := decode[params.CreateProxyParams](r)
+	if err != nil {
+		return nil, err
+	}
+	if err := create.Validate(); err != nil {
+		return nil, badRequest("failed to validate create params: %v", err)
+	}
+	for _, p := range st.Proxies {
+		if strings.EqualFold(p.Name, create.Name) {
+			return nil, conflict("a proxy already exists with the specified name")
+		}
+	}
+	proxy := &params.Proxy{
+		ID: st.newID(), Name: create.Name, Description: create.Description,
+		HTTPProxy: create.HTTPProxy, HTTPSProxy: create.HTTPSProxy, NoProxy: create.NoProxy,
+	}
+	// Garm keeps no password without a username.
+	if create.Username != "" {
+		proxy.Username, proxy.Password = create.Username, create.Password
+	}
+	st.Proxies = append(st.Proxies, proxy)
+	return *proxy, nil
+}
+
+// updateProxy applies an update the way garm does, which validates the
+// credentials against the ones it has.
+func (st *State) updateProxy(r *http.Request) (any, error) {
+	proxy := st.proxyByID(r.PathValue("id"))
+	if proxy == nil {
+		return nil, notFound()
+	}
+	update, err := decode[params.UpdateProxyParams](r)
+	if err != nil {
+		return nil, err
+	}
+	if err := update.Validate(); err != nil {
+		return nil, badRequest("failed to validate update params: %v", err)
+	}
+	updated := *proxy
+	setPointer(&updated.Name, update.Name)
+	setPointer(&updated.Description, update.Description)
+	setPointer(&updated.HTTPProxy, update.HTTPProxy)
+	setPointer(&updated.HTTPSProxy, update.HTTPSProxy)
+	setPointer(&updated.NoProxy, update.NoProxy)
+	setPointer(&updated.Username, update.Username)
+	setPointer(&updated.Password, update.Password)
+	if updated.HTTPProxy == "" && updated.HTTPSProxy == "" {
+		return nil, badRequest("at least one of http_proxy or https_proxy must be set")
+	}
+	if updated.Username == "" && updated.Password != "" {
+		return nil, badRequest("password cannot be set without a username")
+	}
+	*proxy = updated
+	return *proxy, nil
+}
+
+func (st *State) deleteProxy(r *http.Request) (any, error) {
+	proxy := st.proxyByID(r.PathValue("id"))
+	if proxy == nil {
+		return nil, nil
+	}
+	inUse := slices.ContainsFunc(st.Pools, func(p *params.Pool) bool { return p.ProxyID == proxy.ID }) ||
+		slices.ContainsFunc(st.ScaleSets, func(set *params.ScaleSet) bool { return set.ProxyID == proxy.ID })
+	if inUse {
+		return nil, badRequest("cannot delete proxy while in use by pools or scale sets")
+	}
+	st.Proxies = slices.DeleteFunc(st.Proxies, func(p *params.Proxy) bool { return p == proxy })
+	return nil, nil
+}
+
+// setProxy gives a pool or scale set the proxy with the given ID, or none
+// if that is 0. Without an ID, it keeps the one it has.
+func (st *State) setProxy(proxyID *uint, proxyName *string, id *uint) error {
+	switch {
+	case id == nil:
+	case *id == 0:
+		*proxyID, *proxyName = 0, ""
+	default:
+		proxy := st.proxyByID(formatID(*id))
+		if proxy == nil {
+			return badRequest("proxy with ID %d does not exist", *id)
+		}
+		*proxyID, *proxyName = proxy.ID, proxy.Name
+	}
+	return nil
+}
+
 // wireEntity converts an entity to the type garm serializes for its kind.
 func wireEntity(kind garm.EntityKind, e *Entity) any {
 	switch kind {
@@ -884,10 +1009,25 @@ func listEntityPools(kind garm.EntityKind) handler {
 			listed.ExtraSpecs = nil
 			listed.RunnerBootstrapTimeout = 0
 			listed.TemplateName = ""
+			listed.ProxyName = ""
 			pools = append(pools, listed)
 		}
 		return pools, nil
 	}
+}
+
+// listPools lists the pools of all entities, among them those of forge
+// instances, which have no entity here.
+func (st *State) listPools(_ *http.Request) (any, error) {
+	pools := []params.Pool{}
+	for _, p := range st.Pools {
+		listed := *p
+		listed.ExtraSpecs = nil
+		listed.TemplateName = ""
+		listed.ProxyName = ""
+		pools = append(pools, listed)
+	}
+	return pools, nil
 }
 
 func createEntityPool(kind garm.EntityKind) handler {
@@ -956,6 +1096,9 @@ func createEntityPool(kind garm.EntityKind) handler {
 			return nil, badRequest("selected template OS type (%s) and OS type (%s) do not match", template.OSType, create.OSType)
 		}
 		pool.TemplateID, pool.TemplateName = template.ID, template.Name
+		if err := st.setProxy(&pool.ProxyID, &pool.ProxyName, create.ProxyID); err != nil {
+			return nil, err
+		}
 		switch kind {
 		case garm.Repository:
 			pool.RepoID = entity.ID
@@ -1013,7 +1156,9 @@ func (st *State) updatePool(r *http.Request) (any, error) {
 	setPointer(&pool.EnableShell, update.EnableShell)
 	setPointer(&pool.GitHubRunnerGroup, update.GitHubRunnerGroup)
 	setPointer(&pool.Priority, update.Priority)
-	setPointer(&pool.ProxyID, update.ProxyID)
+	if err := st.setProxy(&pool.ProxyID, &pool.ProxyName, update.ProxyID); err != nil {
+		return nil, err
+	}
 	if update.TemplateID != nil {
 		template := st.templateByID(formatID(*update.TemplateID))
 		if template == nil {
@@ -1188,6 +1333,9 @@ func createEntityScaleSet(kind garm.EntityKind) handler {
 			return nil, badRequest("selected template OS type (%s) and OS type (%s) do not match", template.OSType, create.OSType)
 		}
 		set.TemplateID, set.TemplateName = template.ID, template.Name
+		if err := st.setProxy(&set.ProxyID, &set.ProxyName, create.ProxyID); err != nil {
+			return nil, err
+		}
 		switch kind {
 		case garm.Repository:
 			set.RepoID = entity.ID
@@ -1245,7 +1393,9 @@ func (st *State) updateScaleSet(r *http.Request) (any, error) {
 	setPointer(&set.RunnerBootstrapTimeout, update.RunnerBootstrapTimeout)
 	setPointer(&set.EnableShell, update.EnableShell)
 	setPointer(&set.GitHubRunnerGroup, update.GitHubRunnerGroup)
-	setPointer(&set.ProxyID, update.ProxyID)
+	if err := st.setProxy(&set.ProxyID, &set.ProxyName, update.ProxyID); err != nil {
+		return nil, err
+	}
 	if update.ExtraSpecs != nil {
 		set.ExtraSpecs = update.ExtraSpecs
 	}

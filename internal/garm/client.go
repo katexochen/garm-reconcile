@@ -181,6 +181,30 @@ func (c *Client) DeleteTemplate(ctx context.Context, id uint) error {
 	return c.do(ctx, http.MethodDelete, nil, nil, "templates", formatID(id))
 }
 
+// ListProxies lists the proxies, which garm has since v0.2.2. It never
+// returns their passwords.
+func (c *Client) ListProxies(ctx context.Context) ([]params.Proxy, error) {
+	var proxies []params.Proxy
+	err := c.do(ctx, http.MethodGet, nil, &proxies, "proxies")
+	return proxies, err
+}
+
+func (c *Client) CreateProxy(ctx context.Context, create params.CreateProxyParams) (params.Proxy, error) {
+	var proxy params.Proxy
+	err := c.do(ctx, http.MethodPost, create, &proxy, "proxies")
+	return proxy, err
+}
+
+func (c *Client) UpdateProxy(ctx context.Context, id uint, update params.UpdateProxyParams) error {
+	return c.do(ctx, http.MethodPut, update, nil, "proxies", formatID(id))
+}
+
+// DeleteProxy deletes a proxy. Garm rejects the request with a bad request
+// error while pools or scale sets use the proxy.
+func (c *Client) DeleteProxy(ctx context.Context, id uint) error {
+	return c.do(ctx, http.MethodDelete, nil, nil, "proxies", formatID(id))
+}
+
 func (c *Client) ListEntities(ctx context.Context, kind EntityKind) ([]Entity, error) {
 	var entities []Entity
 	err := c.do(ctx, http.MethodGet, nil, &entities, kind.collection())
@@ -217,6 +241,14 @@ func (c *Client) InstallWebhook(ctx context.Context, kind EntityKind, entityID s
 
 func (c *Client) UninstallWebhook(ctx context.Context, kind EntityKind, entityID string) error {
 	return webhookError(c.do(ctx, http.MethodDelete, nil, nil, kind.collection(), entityID, "webhook"))
+}
+
+// ListPools lists the pools of all entities, including those of forge
+// instances. Like the pools ListEntityPools returns, they are incomplete.
+func (c *Client) ListPools(ctx context.Context) ([]params.Pool, error) {
+	var pools []params.Pool
+	err := c.do(ctx, http.MethodGet, nil, &pools, "pools")
+	return pools, err
 }
 
 // ListEntityPools lists the pools of an entity. Listed pools are incomplete,
