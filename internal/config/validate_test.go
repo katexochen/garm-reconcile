@@ -105,6 +105,18 @@ func TestValidate(t *testing.T) {
 			t.Errorf("CA bundle rejected: %v", err)
 		}
 	}
+	if cfg := validConfig(); true {
+		// Like garm, only the first certificate of the bundle of an
+		// endpoint is looked at.
+		bundle := garmtest.Certificate(t) + "and more"
+		cfg.GitHub.Endpoints = map[string]Endpoint{"ghes": {
+			APIBaseURL: "https://ghes/api/v3", BaseURL: "https://ghes", UploadBaseURL: "https://ghes/up", CACertBundle: bundle,
+		}}
+		cfg.Gitea.Endpoints = map[string]Endpoint{"local": {APIBaseURL: "http://gitea/api/v1", BaseURL: "http://gitea", CACertBundle: bundle}}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("CA bundles of endpoints rejected: %v", err)
+		}
+	}
 	withCredentials := func(creds Credentials) func(*Config) {
 		return func(c *Config) { c.GitHub.Credentials["main"] = creds }
 	}
@@ -325,6 +337,24 @@ func TestValidate(t *testing.T) {
 				}}
 			},
 			wantErr: "github.endpoints.ghes.use_internal_tools_metadata: only Gitea endpoints have internal tools metadata",
+		},
+		"GitHub endpoint with a CA bundle that is not PEM": {
+			change: func(c *Config) {
+				c.GitHub.Endpoints = map[string]Endpoint{"ghes": {
+					APIBaseURL: "https://ghes/api/v3", BaseURL: "https://ghes", UploadBaseURL: "https://ghes/up",
+					CACertBundle: "/etc/ssl/certs/ca.pem",
+				}}
+			},
+			wantErr: "github.endpoints.ghes.ca_cert_bundle: holds no PEM encoded certificate",
+		},
+		"Gitea endpoint with a CA bundle that starts with no certificate": {
+			change: func(c *Config) {
+				c.Gitea.Endpoints = map[string]Endpoint{"local": {
+					APIBaseURL: "http://gitea/api/v1", BaseURL: "http://gitea",
+					CACertBundle: "-----BEGIN CERTIFICATE-----\nZ2FybQ==\n-----END CERTIFICATE-----\n" + garmtest.Certificate(t),
+				}}
+			},
+			wantErr: "gitea.endpoints.local.ca_cert_bundle: x509: malformed certificate",
 		},
 		"Gitea endpoint with upload URL": {
 			change: func(c *Config) {

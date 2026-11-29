@@ -15,6 +15,8 @@
 package config
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"maps"
@@ -218,6 +220,15 @@ func (e Endpoint) validate(path string, github bool, p *problems) {
 	validateURL(p, path+".tools_metadata_url", e.ToolsMetadataURL, false)
 	if !github && e.UploadBaseURL != "" {
 		p.addf("%s.upload_base_url: Gitea endpoints have no upload URL", path)
+	}
+	// Garm only looks at the first PEM block of the bundle of an endpoint.
+	if e.CACertBundle != "" {
+		block, _ := pem.Decode([]byte(e.CACertBundle))
+		if block == nil {
+			p.addf("%s.ca_cert_bundle: holds no PEM encoded certificate", path)
+		} else if _, err := x509.ParseCertificates(block.Bytes); err != nil {
+			p.addf("%s.ca_cert_bundle: %w", path, err)
+		}
 	}
 	if github && e.UseInternalToolsMetadata {
 		p.addf("%s.use_internal_tools_metadata: only Gitea endpoints have internal tools metadata", path)
