@@ -72,6 +72,10 @@ func (c Controller) validate(p *problems) {
 	validateURL(p, "controller.callback_url", c.CallbackURL, true)
 	validateURL(p, "controller.agent_url", c.AgentURL, true)
 	validateURL(p, "controller.webhook_url", c.WebhookURL, true)
+	// Garm ignores the space around a version.
+	if params.ValidateGARMAgentVersion(strings.TrimSpace(c.GARMAgentVersion)) != nil {
+		p.addf("controller.garm_agent_version: %q is neither %s nor a version like v1.2.3", c.GARMAgentVersion, params.GARMAgentLatestVersion)
+	}
 }
 
 // validateSharedNames rejects names that are declared for both forges, where

@@ -95,6 +95,8 @@ func TestExportedStateChangesNothing(t *testing.T) {
 	org.Pools["specs"] = withSpecs
 	everything.GitHub.Organizations["my-org"] = org
 	everything.Controller.MinimumJobAgeBackoff = new(uint)
+	everything.Controller.GARMAgentVersion = "v0.1.1"
+	everything.Controller.AllowInsecureGARMAgent = true
 	creds := everything.GitHub.Credentials["main"]
 	creds.ReserveUsageEnabled = true
 	creds.ReserveUsagePercentage = 10
@@ -120,6 +122,8 @@ func TestExportedStateChangesNothing(t *testing.T) {
 			// Everything that was declared is in the exported state.
 			assertEqual(t, "github pools", len(exported.GitHub.Organizations["my-org"].Pools), len(cfg.GitHub.Organizations["my-org"].Pools))
 			assertEqual(t, "github scale sets", len(exported.GitHub.Organizations["my-org"].ScaleSets), len(cfg.GitHub.Organizations["my-org"].ScaleSets))
+			assertEqual(t, "agent version", exported.Controller.GARMAgentVersion, cfg.Controller.GARMAgentVersion)
+			assertEqual(t, "insecure agent", exported.Controller.AllowInsecureGARMAgent, cfg.Controller.AllowInsecureGARMAgent)
 			assertEqual(t, "github templates", exported.GitHub.Templates, cfg.GitHub.Templates)
 			assertEqual(t, "reserve", exported.GitHub.Credentials["main"].ReserveUsageEnabled, cfg.GitHub.Credentials["main"].ReserveUsageEnabled)
 			assertEqual(t, "reserved percentage", exported.GitHub.Credentials["main"].ReserveUsagePercentage, cfg.GitHub.Credentials["main"].ReserveUsagePercentage)

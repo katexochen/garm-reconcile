@@ -47,6 +47,7 @@ controller:
   agent_url: http://10.0.10.1:9997/agent
   webhook_url: https://garm.example.com/webhooks
   minimum_job_age_backoff: 30 # optional, 0 for no backoff
+  garm_agent_version: v0.1.1 # optional, requires garm v0.2.2
 
 github:
   credentials:
@@ -138,6 +139,14 @@ generated when an entity is created without one.
 Pools take the fields of garm's request to create a pool, except for
 `runner_prefix`, `template_id` and `proxy_id`. Proxies are not managed: the
 proxy of a pool or scale set is left as it is.
+
+### Controller
+
+`garm_agent_version` is the release of garm-agent that runners in agent mode
+get. Without it, or with `latest`, garm follows the newest release, which it
+also falls back to when it does not find the declared one.
+`allow_insecure_garm_agent` makes the agents connect to garm without TLS,
+which sends their token in plain text. Both require garm v0.2.2.
 
 ### Webhooks
 

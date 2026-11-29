@@ -342,6 +342,15 @@ func (st *State) updateController(r *http.Request) (any, error) {
 		}
 	}
 	setPointer(&st.Controller.MinimumJobAgeBackoff, update.MinimumJobAgeBackoff)
+	setPointer(&st.Controller.AllowInsecureGARMAgent, update.AllowInsecureGARMAgent)
+	if update.GARMAgentVersion != nil {
+		// Garm keeps no version for following the newest release.
+		version := strings.TrimSpace(*update.GARMAgentVersion)
+		if version == params.GARMAgentLatestVersion {
+			version = ""
+		}
+		st.Controller.GARMAgentVersion = version
+	}
 	return st.Controller, nil
 }
 

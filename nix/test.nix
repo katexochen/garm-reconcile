@@ -121,6 +121,23 @@ let
     pools.first = pool;
   };
 
+  # Only GARM v0.2.2 has these.
+  agentSettings = lib.optionalAttrs (lib.versionAtLeast garm.version "0.2.2") {
+    allow_insecure_garm_agent = true;
+    garm_agent_version = "v0.1.1";
+  };
+
+  # What the first apply changes of the controller.
+  controllerFields = lib.sort lib.lessThan (
+    [
+      "agent_url"
+      "callback_url"
+      "metadata_url"
+      "webhook_url"
+    ]
+    ++ lib.attrNames agentSettings
+  );
+
   base = {
     admin = {
       username = "admin";
@@ -132,7 +149,8 @@ let
       callback_url = "${garmURL}/api/v1/callbacks";
       agent_url = "${garmURL}/agent";
       webhook_url = "${garmURL}/webhooks";
-    };
+    }
+    // agentSettings;
     gitea = {
       endpoints.local = {
         api_base_url = "http://${hostIP}:3000";
@@ -496,7 +514,7 @@ in
         ])
         expect("apply", reconcile("apply", "initial"), [
             "create admin user admin",
-            "update controller (agent_url, callback_url, metadata_url, webhook_url)",
+            "update controller (${lib.concatStringsSep ", " controllerFields})",
             "create gitea endpoint local",
             "create gitea credentials test",
             "create gitea template nixos",
@@ -511,6 +529,9 @@ in
             "garm-cli profile add --name garm --url http://127.0.0.1:9997"
             " --username admin --password ${adminPassword}"
         )
+        info = garm("controller show")
+        agent_settings = json.loads('${builtins.toJSON agentSettings}')
+        expect("agent settings", {k: info[k] for k in agent_settings}, agent_settings)
         expect("pools", list(pools()), ["first"])
         expect("template of the pool", pool("first")["template_name"], "nixos")
 

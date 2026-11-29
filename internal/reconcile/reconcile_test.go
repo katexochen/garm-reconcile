@@ -531,6 +531,59 @@ func TestEnsureResetsUndeclaredJobAgeBackoff(t *testing.T) {
 	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
 }
 
+func TestAgentSettingsOfController(t *testing.T) {
+	cfg := withAgentSettings()
+	srv := initialized(t, cfg)
+	wantSettings := func(wantVersion string, wantInsecure bool) {
+		t.Helper()
+		srv.State(func(st *garmtest.State) {
+			assertEqual(t, "agent version", st.Controller.GARMAgentVersion, wantVersion)
+			assertEqual(t, "insecure agent", st.Controller.AllowInsecureGARMAgent, wantInsecure)
+		})
+	}
+	wantSettings("v0.1.1", true)
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+	exported := exportedState(t, srv, cfg.Admin).Controller
+	assertEqual(t, "exported agent version", exported.GARMAgentVersion, "v0.1.1")
+	assertEqual(t, "exported insecure agent", exported.AllowInsecureGARMAgent, true)
+
+	cfg.Controller.GARMAgentVersion = "0.1.2"
+	changes := run{srv: srv, cfg: cfg, dryRun: true}.ensure(t)
+	assertEqual(t, "planned changes", changes, []string{"update controller (garm_agent_version)"})
+	wantSettings("v0.1.1", true)
+	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+	wantSettings("0.1.2", true)
+
+	// Garm reports no version when it follows the newest release, however
+	// that was asked for.
+	for _, latest := range []string{"latest", " latest ", ""} {
+		cfg.Controller.GARMAgentVersion = "0.1.2"
+		run{srv: srv, cfg: cfg}.ensure(t)
+		cfg.Controller.GARMAgentVersion = latest
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), changes)
+		wantSettings("", true)
+		assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+	}
+
+	cfg = desiredState()
+	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), []string{"update controller (allow_insecure_garm_agent)"})
+	wantSettings("", false)
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+
+	// Garm ignores the space around a version.
+	cfg = withAgentSettings()
+	cfg.Controller.GARMAgentVersion = " v0.1.1 "
+	both := []string{"update controller (allow_insecure_garm_agent, garm_agent_version)"}
+	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), both)
+	wantSettings("v0.1.1", true)
+	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+	assertEqual(t, "changes", run{srv: srv, cfg: desiredState()}.ensure(t), both)
+	wantSettings("", false)
+	exported = exportedState(t, srv, cfg.Admin).Controller
+	assertEqual(t, "exported agent version", exported.GARMAgentVersion, "")
+	assertEqual(t, "exported insecure agent", exported.AllowInsecureGARMAgent, false)
+}
+
 func TestEnsureMatchesEntitiesByEndpoint(t *testing.T) {
 	cfg := desiredState()
 	srv := initialized(t, cfg)

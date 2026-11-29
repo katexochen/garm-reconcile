@@ -35,6 +35,8 @@ controller:
   callback_url: http://10.0.0.1:9997/api/v1/callbacks
   agent_url: http://10.0.0.1:9997/agent
   webhook_url: http://10.0.0.1:9997/webhooks
+  garm_agent_version: v0.1.1
+  allow_insecure_garm_agent: true
 github:
   credentials:
     main:
@@ -83,6 +85,9 @@ func TestParse(t *testing.T) {
 			CallbackURL: "http://10.0.0.1:9997/api/v1/callbacks",
 			AgentURL:    "http://10.0.0.1:9997/agent",
 			WebhookURL:  "http://10.0.0.1:9997/webhooks",
+
+			GARMAgentVersion:       "v0.1.1",
+			AllowInsecureGARMAgent: true,
 		},
 		GitHub: Forge{
 			Credentials: map[string]Credentials{

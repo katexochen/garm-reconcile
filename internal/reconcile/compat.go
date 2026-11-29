@@ -93,6 +93,12 @@ func requirements(cfg *config.Config) []requirement {
 	require := func(since garm.Release, format string, args ...any) {
 		required = append(required, requirement{setting: fmt.Sprintf(format, args...), since: since})
 	}
+	if cfg.Controller.AllowInsecureGARMAgent {
+		require(releaseV022, "controller.allow_insecure_garm_agent")
+	}
+	if cfg.Controller.GARMAgentVersion != "" {
+		require(releaseV022, "controller.garm_agent_version")
+	}
 	for _, name := range sortedKeys(cfg.GitHub.Endpoints) {
 		if cfg.GitHub.Endpoints[name].ToolsMetadataURL != "" {
 			require(releaseV022, "github.endpoints.%s.tools_metadata_url", name)

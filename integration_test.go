@@ -355,6 +355,20 @@ delete gitea endpoint local
 		reconcile(state, "")
 	}
 
+	const agent = "  garm_agent_version: v0.1.1\n  allow_insecure_garm_agent: true\n"
+	change("controller:\n", "controller:\n"+agent)
+	if hasV022 {
+		reconcile(state, "update controller (allow_insecure_garm_agent, garm_agent_version)\n")
+		change("  garm_agent_version: v0.1.1\n", "  garm_agent_version: latest\n")
+		reconcile(state, "update controller (garm_agent_version)\n")
+		change("  garm_agent_version: latest\n  allow_insecure_garm_agent: true\n", "")
+		reconcile(state, "update controller (allow_insecure_garm_agent)\n")
+	} else {
+		refused("controller.allow_insecure_garm_agent", "controller.garm_agent_version")
+		change(agent, "")
+		reconcile(state, "")
+	}
+
 	// This controller is not configured to manage webhooks.
 	change("    my-org:\n", "    my-org:\n      install_webhook: true\n")
 	path := writeFile(t, t.TempDir(), "garm.yaml", state)

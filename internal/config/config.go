@@ -58,6 +58,12 @@ type Controller struct {
 	// before garm creates a runner for it. Garm's default applies if it
 	// is not set.
 	MinimumJobAgeBackoff *uint `json:"minimum_job_age_backoff,omitempty"`
+	// GARMAgentVersion is the release of garm-agent that runners in agent
+	// mode get. Garm follows the newest release if it is not set or
+	// "latest". It needs garm v0.2.2, like AllowInsecureGARMAgent.
+	GARMAgentVersion string `json:"garm_agent_version,omitempty"`
+	// AllowInsecureGARMAgent makes agents connect to garm without TLS.
+	AllowInsecureGARMAgent bool `json:"allow_insecure_garm_agent,omitempty"`
 }
 
 // Forge is everything declared for one forge type.

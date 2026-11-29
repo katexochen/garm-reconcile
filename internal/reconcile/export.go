@@ -79,6 +79,10 @@ func Export(ctx context.Context, client *garm.Client, username string) (*config.
 		WebhookURL:           info.WebhookURL,
 		MinimumJobAgeBackoff: &info.MinimumJobAgeBackoff,
 	}
+	if r.managesAgentSettings() {
+		cfg.Controller.GARMAgentVersion = info.GARMAgentVersion
+		cfg.Controller.AllowInsecureGARMAgent = info.AllowInsecureGARMAgent
+	}
 
 	templates, err := client.ListTemplates(ctx)
 	if err != nil {

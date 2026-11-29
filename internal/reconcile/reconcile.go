@@ -308,6 +308,18 @@ func (r *Reconciler) ensureController(ctx context.Context, info params.Controlle
 	if want.WebhookURL != info.WebhookURL {
 		fields = append(fields, "webhook_url")
 	}
+	if r.managesAgentSettings() {
+		version := agentVersion(want.GARMAgentVersion)
+		update.GARMAgentVersion = &version
+		update.AllowInsecureGARMAgent = &want.AllowInsecureGARMAgent
+		if version != info.GARMAgentVersion {
+			fields = append(fields, "garm_agent_version")
+		}
+		if want.AllowInsecureGARMAgent != info.AllowInsecureGARMAgent {
+			fields = append(fields, "allow_insecure_garm_agent")
+		}
+	}
+	slices.Sort(fields)
 	if len(fields) == 0 {
 		return nil
 	}
@@ -327,6 +339,24 @@ func (r *Reconciler) ensureController(ctx context.Context, info params.Controlle
 		return ErrNotInitialized
 	}
 	return nil
+}
+
+// managesAgentSettings reports whether the settings of the controller that
+// garm has for its agent since v0.2.2 are reconciled. On a controller that
+// is not known to be of that release, they cannot be declared and are left
+// as they are.
+func (r *Reconciler) managesAgentSettings() bool {
+	return r.release.provides(releaseV022)
+}
+
+// agentVersion returns a declared version of garm-agent the way garm
+// reports it, which is empty for following the newest release.
+func agentVersion(declared string) string {
+	version := strings.TrimSpace(declared)
+	if version == params.GARMAgentLatestVersion {
+		return ""
+	}
+	return version
 }
 
 func sortedKeys[V any](m map[string]V) []string {

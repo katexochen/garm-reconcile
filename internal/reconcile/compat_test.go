@@ -113,6 +113,13 @@ func withReserveUsage() *config.Config {
 	return cfg
 }
 
+func withAgentSettings() *config.Config {
+	cfg := desiredState()
+	cfg.Controller.GARMAgentVersion = "v0.1.1"
+	cfg.Controller.AllowInsecureGARMAgent = true
+	return cfg
+}
+
 // settingsOfV022 are desired states with what garm has since v0.2.2, the
 // settings they declare of it, and whether the controller has these.
 var settingsOfV022 = []struct {
@@ -130,6 +137,12 @@ var settingsOfV022 = []struct {
 	settings: []string{"github.credentials.main.reserve_usage_enabled", "github.credentials.main.reserve_usage_percentage"},
 	applied: func(st *garmtest.State) bool {
 		return st.Credentials[0].ReserveUsageEnabled && st.Credentials[0].ReserveUsagePercentage == 20
+	},
+}, {
+	cfg:      withAgentSettings,
+	settings: []string{"controller.allow_insecure_garm_agent", "controller.garm_agent_version"},
+	applied: func(st *garmtest.State) bool {
+		return st.Controller.AllowInsecureGARMAgent && st.Controller.GARMAgentVersion == "v0.1.1"
 	},
 }}
 
@@ -254,6 +267,27 @@ func TestReserveUsageOfUnknownReleaseIsLeftAlone(t *testing.T) {
 		exported := exportedState(t, srv, cfg.Admin)
 		creds.PAT = exported.GitHub.Credentials["main"].PAT
 		assertEqual(t, "exported credentials with garm "+version, exported.GitHub.Credentials["main"], creds)
+		assertEqual(t, "changes with the exported state and garm "+version, run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
+	}
+}
+
+func TestAgentSettingsOfUnknownReleaseAreLeftAlone(t *testing.T) {
+	for _, version := range releasesWithoutV022 {
+		srv := initialized(t, withAgentSettings())
+		srv.State(func(st *garmtest.State) { st.Controller.Version = version })
+		cfg := desiredState()
+		cfg.Controller.WebhookURL = "http://garm/moved"
+
+		want := []string{"update controller (webhook_url)"}
+		assertEqual(t, "changes with garm "+version, run{srv: srv, cfg: cfg}.ensure(t), want)
+		srv.State(func(st *garmtest.State) {
+			assertEqual(t, "agent version with garm "+version, st.Controller.GARMAgentVersion, "v0.1.1")
+			assertEqual(t, "insecure agent with garm "+version, st.Controller.AllowInsecureGARMAgent, true)
+		})
+
+		exported := exportedState(t, srv, cfg.Admin)
+		assertEqual(t, "exported agent version with garm "+version, exported.Controller.GARMAgentVersion, "")
+		assertEqual(t, "exported insecure agent with garm "+version, exported.Controller.AllowInsecureGARMAgent, false)
 		assertEqual(t, "changes with the exported state and garm "+version, run{srv: srv, cfg: exported, dryRun: true}.prune(t), nil)
 	}
 }

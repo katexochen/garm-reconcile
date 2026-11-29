@@ -89,6 +89,13 @@ func TestValidate(t *testing.T) {
 			t.Fatalf("valid scale set rejected: %v", err)
 		}
 	}
+	for _, version := range []string{"", "latest", " latest ", "v0.1.1", "0.1.1", "v1.0.0-rc1"} {
+		cfg := validConfig()
+		cfg.Controller.GARMAgentVersion = version
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("agent version %q rejected: %v", version, err)
+		}
+	}
 	withCredentials := func(creds Credentials) func(*Config) {
 		return func(c *Config) { c.GitHub.Credentials["main"] = creds }
 	}
@@ -255,6 +262,14 @@ func TestValidate(t *testing.T) {
 		"credentials for undeclared endpoint": {
 			change:  withCredentials(Credentials{Endpoint: "ghes", PAT: &PAT{OAuth2Token: "t"}}),
 			wantErr: `github.credentials.main.endpoint: endpoint "ghes" is not declared`,
+		},
+		"agent version that is none": {
+			change:  func(c *Config) { c.Controller.GARMAgentVersion = "newest" },
+			wantErr: `controller.garm_agent_version: "newest" is neither latest nor a version like v1.2.3`,
+		},
+		"agent version without patch level": {
+			change:  func(c *Config) { c.Controller.GARMAgentVersion = "v0.1" },
+			wantErr: `controller.garm_agent_version: "v0.1" is neither latest nor a version like v1.2.3`,
 		},
 		"credentials reserving too much": {
 			change:  withCredentials(Credentials{Endpoint: "github.com", PAT: &PAT{OAuth2Token: "t"}, ReserveUsageEnabled: true, ReserveUsagePercentage: 51}),
