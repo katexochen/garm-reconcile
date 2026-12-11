@@ -493,6 +493,10 @@ garm, and `nix develop` provides the one from nixpkgs for `go test`, along with
 `golangci-lint` and `govulncheck`. `nix fmt` formats everything, which
 `nix flake check` requires as it does `golangci-lint run` to pass.
 
+`vm-test-upgrade` upgrades a controller that the NixOS module provisions from
+the oldest supported release of garm to the newest by switching the system, and
+checks that the same desired state still holds and runners carry over.
+
 garm-reconcile is built against the request types of a garm release. After
 updating that dependency, `TestEnsureCoversAllPoolFields` and
 `TestEnsureCoversAllScaleSetFields` fail if garm added a setting that is not

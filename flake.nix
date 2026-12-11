@@ -125,6 +125,21 @@
             }
           )
           // {
+            # From the oldest release of GARM to the newest.
+            vm-test-upgrade =
+              let
+                garms = self.legacyPackages.${pkgs.stdenv.hostPlatform.system}.garm;
+                versions = nixpkgs.lib.sort nixpkgs.lib.versionOlder (nixpkgs.lib.attrNames garms);
+              in
+              pkgs.testers.runNixOSTest {
+                imports = [ ./nix/upgrade-test.nix ];
+                _module.args = {
+                  oldGarm = garms.${nixpkgs.lib.head versions};
+                  newGarm = garms.${nixpkgs.lib.last versions};
+                  garm-reconcile = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+                  module = self.nixosModules.default;
+                };
+              };
             module-test = pkgs.testers.runNixOSTest {
               imports = [ ./nix/module-test.nix ];
               _module.args.module = self.nixosModules.default;

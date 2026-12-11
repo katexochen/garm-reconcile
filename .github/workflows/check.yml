@@ -24,6 +24,7 @@ jobs:
           - formatting
           - vm-test-garm-0_2_1
           - vm-test-garm-0_2_2
+          - vm-test-upgrade
           - module-test
           - module-validation
     name: ${{ matrix.check }}
