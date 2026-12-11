@@ -17,6 +17,7 @@ package garm_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -423,6 +424,97 @@ func TestForgeInstances(t *testing.T) {
 	}
 	if _, err := client.GetWebhook(ctx, garm.ForgeInstance, created.ID); !errors.Is(err, garm.ErrNoWebhooks) {
 		t.Errorf("GetWebhook() with garm v0.2.1: error = %v, want it to look like garm manages no webhooks", err)
+	}
+}
+
+// Garm answers with HTTP 401 when it rejects a token or a login and, since
+// v0.2.2, when the forge rejects the credentials garm uses. With v0.2.2 it
+// also passes on that the forge refuses the credentials a permission or
+// rate-limits them.
+func TestUnauthorizedAndForbidden(t *testing.T) {
+	ctx := context.Background()
+	client, srv := configuredClient(t)
+	err := client.CreateCredentials(ctx, params.GithubEndpointType, params.CreateGithubCredentialsParams{
+		Name: "main", Endpoint: "github.com", AuthType: params.ForgeAuthTypePAT,
+		PAT: params.GithubPAT{OAuth2Token: "ghp_token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	org, err := client.CreateEntity(ctx, garm.Organization, garm.CreateEntityParams{
+		Name: "my-org", CredentialsName: "main", WebhookSecret: "secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks = true })
+
+	for _, version := range []string{"v0.2.1", "v0.2.2"} {
+		srv.State(func(st *garmtest.State) {
+			st.Controller.Version = version
+			st.FailingWebhookReads, st.WebhookReadFailure = 1, http.StatusUnauthorized
+		})
+		_, err := client.GetWebhook(ctx, garm.Organization, org.ID)
+		passedOn := version == "v0.2.2"
+		if garm.IsForgeUnauthorized(err) != passedOn || garm.IsServerError(err) == passedOn || garm.IsTokenRejected(err) {
+			t.Errorf("GetWebhook() with garm %s and a token the forge rejects: error = %v", version, err)
+		}
+
+		srv.State(func(st *garmtest.State) { st.UnreadableWebhooks = http.StatusForbidden })
+		_, err = client.GetWebhook(ctx, garm.Organization, org.ID)
+		if garm.IsPermissionDenied(err) != passedOn || garm.IsRateLimited(err) || garm.IsServerError(err) == passedOn {
+			t.Errorf("GetWebhook() with garm %s and a token without permission: error = %v", version, err)
+		}
+		srv.State(func(st *garmtest.State) { st.UnreadableWebhooks, st.RateLimitedWebhooks = 0, true })
+		_, err = client.GetWebhook(ctx, garm.Organization, org.ID)
+		if garm.IsRateLimited(err) != passedOn || garm.IsPermissionDenied(err) || garm.IsServerError(err) == passedOn {
+			t.Errorf("GetWebhook() with garm %s and a rate-limited token: error = %v", version, err)
+		}
+		srv.State(func(st *garmtest.State) { st.RateLimitedWebhooks = false })
+	}
+
+	err = client.Login(ctx, admin.Username, "wrong")
+	if !garm.IsUnauthorized(err) || garm.IsTokenRejected(err) {
+		t.Errorf("Login() with a wrong password: error = %v, want a rejected login", err)
+	}
+	client.SetToken("malformed")
+	if _, err := client.ControllerInfo(ctx); !garm.IsTokenRejected(err) || garm.IsForgeUnauthorized(err) {
+		t.Errorf("ControllerInfo() with a token garm did not issue: error = %v, want the token rejected", err)
+	}
+}
+
+// Garm v0.2.2 answers both a rate limit and a missing permission of the
+// forge with HTTP 403 "Forbidden", with the error of go-github in the
+// details.
+func TestRateLimited(t *testing.T) {
+	const prefix = "error fetching webhook info: error listing hooks: error fetching hooks: forbidden: GET https://api.github.com/orgs/my-org/hooks?per_page=100: 403 "
+	for _, tt := range []struct {
+		name        string
+		details     string
+		rateLimited bool
+	}{
+		{name: "primary limit", details: "API rate limit exceeded for user ID 1. [rate reset in 59m59s]", rateLimited: true},
+		{name: "primary limit with another message", details: "Forbidden [rate reset in 3s]", rateLimited: true},
+		{name: "primary limit that just reset", details: "Forbidden [rate limit was reset 1s ago]", rateLimited: true},
+		{name: "primary limit before the request", details: "API rate limit of 5000 still exceeded until 2026-12-13 12:00:00 +0000 UTC, not making remote request. [rate reset in 59m59s]", rateLimited: true},
+		{name: "secondary limit", details: "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.", rateLimited: true},
+		{name: "secondary limit before the request", details: "API secondary rate limit exceeded until 2026-12-13 12:00:00 +0000 UTC, not making remote request.", rateLimited: true},
+		{name: "permission", details: "Resource not accessible by integration []"},
+		{name: "admin rights", details: "Must have admin rights to Repository. []"},
+	} {
+		err := fmt.Errorf("reading: %w", &garm.Error{StatusCode: http.StatusForbidden, Code: "Forbidden", Details: prefix + tt.details})
+		if garm.IsRateLimited(err) != tt.rateLimited || garm.IsPermissionDenied(err) == tt.rateLimited {
+			t.Errorf("%s: IsRateLimited(%v) = %t, IsPermissionDenied() = %t", tt.name, err, garm.IsRateLimited(err), garm.IsPermissionDenied(err))
+		}
+	}
+	for _, err := range []error{
+		&garm.Error{StatusCode: http.StatusInternalServerError, Code: "Server error"},
+		&garm.Error{StatusCode: http.StatusBadRequest, Code: "Bad Request", Details: "API rate limit"},
+		&garm.Error{StatusCode: http.StatusUnauthorized, Code: "Not Authorized"},
+	} {
+		if garm.IsRateLimited(err) || garm.IsPermissionDenied(err) {
+			t.Errorf("IsRateLimited(%v) = %t, IsPermissionDenied() = %t, want neither", err, garm.IsRateLimited(err), garm.IsPermissionDenied(err))
+		}
 	}
 }
 

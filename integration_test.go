@@ -15,7 +15,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,8 +25,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/cloudbase/garm/params"
 	"github.com/cloudbase/garm/util/appdefaults"
@@ -44,6 +49,9 @@ esac
 `
 
 const garmConfig = `
+[default]
+enable_webhook_management = %[3]t
+
 [jwt_auth]
 secret = "uhAVE3d5hiA4f93yPJcVo5xRbvUSbvVUSLGC8tG8WTzxtqtS"
 time_to_live = "24h"
@@ -72,7 +80,7 @@ config_file = "%[2]s/provider.toml"
 
 // startGarm runs a garm controller for the duration of the test and returns
 // its URL and version. The test is skipped if garm is not installed.
-func startGarm(t *testing.T) (url, version string) {
+func startGarm(t *testing.T, manageWebhooks bool) (url, version string) {
 	t.Helper()
 	garm, err := exec.LookPath("garm")
 	if err != nil {
@@ -99,7 +107,7 @@ func startGarm(t *testing.T) (url, version string) {
 	if err := os.WriteFile(filepath.Join(dir, "provider.sh"), []byte(providerScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	config := writeFile(t, dir, "config.toml", fmt.Sprintf(garmConfig, port, dir))
+	config := writeFile(t, dir, "config.toml", fmt.Sprintf(garmConfig, port, dir, manageWebhooks))
 
 	var log strings.Builder
 	cmd := exec.Command(garm, "--config", config)
@@ -207,7 +215,7 @@ gitea:
 // fake of the unit tests can only assume: the API paths and payloads, and
 // that garm reports a reconciled state the way it was declared.
 func TestAgainstGarm(t *testing.T) {
-	url, version := startGarm(t)
+	url, version := startGarm(t, false)
 
 	// reconcile applies a desired state and checks that garm matches it
 	// afterwards.
@@ -429,6 +437,15 @@ delete gitea endpoint local
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Garm tells a rejected token from the other answers with HTTP 401
+	// like the fake does.
+	if err := client.Login(t.Context(), "admin", "wrong"); !garmclient.IsUnauthorized(err) || garmclient.IsTokenRejected(err) {
+		t.Errorf("Login() with a wrong password: error = %v, want a rejected login", err)
+	}
+	client.SetToken("malformed")
+	if _, err := client.ControllerInfo(t.Context()); !garmclient.IsTokenRejected(err) {
+		t.Errorf("ControllerInfo() with a token garm did not issue: error = %v, want the token rejected", err)
+	}
 	if err := client.Login(t.Context(), "admin", adminPassword); err != nil {
 		t.Fatal(err)
 	}
@@ -624,5 +641,139 @@ delete gitea endpoint Local
 	_, _, err = execute(t, "apply", "-url", url, path)
 	if err == nil || !strings.Contains(err.Error(), "garm is not configured to manage webhooks") {
 		t.Errorf("apply with a webhook = %v, want it to report that garm does not manage webhooks", err)
+	}
+}
+
+// TestAgainstGarmWithRefusingForge checks how garm answers a request for a
+// webhook that a GitHub Enterprise Server refuses, which the fake of the unit
+// tests copies.
+func TestAgainstGarmWithRefusingForge(t *testing.T) {
+	url, version := startGarm(t, true)
+	parsed, err := garmclient.ParseVersion(version)
+	hasV022 := err == nil && parsed.Provides(garmclient.Release{Major: 0, Minor: 2, Patch: 2})
+
+	// The forge refuses everything for an organization the way its name
+	// says, and counts the requests for its webhooks.
+	var mu sync.Mutex
+	hookReads := map[string]int{}
+	forge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		org, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v3/orgs/"), "/")
+		if rest == "hooks" {
+			mu.Lock()
+			hookReads[org]++
+			mu.Unlock()
+		}
+		header := w.Header()
+		header.Set("Content-Type", "application/json")
+		switch org {
+		case "unauthorized":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message": "Bad credentials", "documentation_url": "https://docs.github.com/rest"}`))
+		case "forbidden":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message": "Resource not accessible by integration", "documentation_url": "https://docs.github.com/rest/orgs/webhooks#list-organization-webhooks"}`))
+		case "primary":
+			header.Set("X-RateLimit-Limit", "5000")
+			header.Set("X-RateLimit-Remaining", "0")
+			header.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message": "API rate limit exceeded for user ID 1.", "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}`))
+		case "secondary":
+			header.Set("Retry-After", "60")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.", "documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message": "Not Found"}`))
+		}
+	}))
+	t.Cleanup(forge.Close)
+
+	credentials := t.TempDir()
+	writeFile(t, credentials, "admin-password", adminPassword+"\n")
+	writeFile(t, credentials, "github-token", "ghp_0000000000000000000000000000000000\n")
+	t.Setenv("CREDENTIALS_DIRECTORY", credentials)
+	t.Setenv("NOTIFY_SOCKET", "")
+	state := fmt.Sprintf(`
+admin:
+  username: admin
+  email: admin@example.com
+  password: {_secret: admin-password}
+controller:
+  metadata_url: %[1]s/api/v1/metadata
+  callback_url: %[1]s/api/v1/callbacks
+  agent_url: %[1]s/agent
+  webhook_url: %[1]s/webhooks
+github:
+  endpoints:
+    ghes:
+      api_base_url: %[2]s/api/v3
+      base_url: %[2]s
+      upload_base_url: %[2]s/api/uploads
+  credentials:
+    main:
+      endpoint: ghes
+      pat:
+        oauth2_token: {_secret: github-token}
+`, url, forge.URL)
+	mustExecute(t, "apply", "-url", url, writeFile(t, t.TempDir(), "garm.yaml", state))
+
+	client, err := garmclient.NewClient(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Login(t.Context(), "admin", adminPassword); err != nil {
+		t.Fatal(err)
+	}
+	orgs := map[string]string{}
+	for _, name := range []string{"unauthorized", "forbidden", "primary", "secondary"} {
+		org, err := client.CreateEntity(t.Context(), garmclient.Organization, garmclient.CreateEntityParams{
+			Name: name, CredentialsName: "main", WebhookSecret: "secret",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		orgs[name] = org.ID
+	}
+
+	// Garm v0.2.2 passes the 403 on with the error of go-github, which
+	// refuses the second request itself while a rate limit lasts.
+	hooks := func(org string) string {
+		return "error fetching webhook info: error listing hooks: error fetching hooks: forbidden: GET " +
+			forge.URL + "/api/v3/orgs/" + org + "/hooks?per_page=100: 403 "
+	}
+	for _, tt := range []struct {
+		org     string
+		is      func(error) bool
+		details string
+	}{
+		{org: "unauthorized", is: garmclient.IsForgeUnauthorized},
+		{org: "forbidden", is: garmclient.IsPermissionDenied, details: hooks("forbidden") + "Resource not accessible by integration []"},
+		{org: "primary", is: garmclient.IsRateLimited, details: hooks("primary") + "API rate limit exceeded for user ID 1. [rate reset in "},
+		{org: "primary", is: garmclient.IsRateLimited, details: hooks("primary") + "API rate limit of 5000 still exceeded until "},
+		{org: "secondary", is: garmclient.IsRateLimited, details: hooks("secondary") + "You have exceeded a secondary rate limit. "},
+		{org: "secondary", is: garmclient.IsRateLimited, details: hooks("secondary") + "API secondary rate limit exceeded until "},
+	} {
+		_, err := client.GetWebhook(t.Context(), garmclient.Organization, orgs[tt.org])
+		var classes int
+		for _, is := range []func(error) bool{garmclient.IsForgeUnauthorized, garmclient.IsPermissionDenied, garmclient.IsRateLimited} {
+			if is(err) {
+				classes++
+			}
+		}
+		var apiErr *garmclient.Error
+		switch {
+		case !hasV022:
+			if !garmclient.IsServerError(err) || classes != 0 {
+				t.Errorf("GetWebhook() of %s with garm %s: error = %v, want a server error", tt.org, version, err)
+			}
+		case !errors.As(err, &apiErr) || !tt.is(err) || classes != 1 || !strings.HasPrefix(apiErr.Details, tt.details):
+			t.Errorf("GetWebhook() of %s with garm %s: error = %v, want it classified like the details %q", tt.org, version, err, tt.details)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := map[string]int{"unauthorized": 1, "forbidden": 1, "primary": 1, "secondary": 1}; !maps.Equal(hookReads, want) {
+		t.Errorf("requests for webhooks = %v, want %v", hookReads, want)
 	}
 }

@@ -313,12 +313,12 @@ func (r *Reconciler) ensureWebhook(ctx context.Context, f *forge, kind garm.Enti
 		case err == nil:
 			installed, own = true, !isManualWebhook(hook, r.cfg.Controller.WebhookURL)
 		case garm.IsNotFound(err):
-		case !want.InstallWebhook && (errors.Is(err, garm.ErrNoWebhooks) || garm.IsBadRequest(err)):
+		case !want.InstallWebhook && (errors.Is(err, garm.ErrNoWebhooks) || garm.IsBadRequest(err) || garm.IsPermissionDenied(err)):
 			// Garm cannot manage webhooks at all or not with the
 			// credentials of this entity, so none of its own is there.
 			return nil
 		default:
-			return fmt.Errorf("reading the %s of %s: %w", f.webhookKind(kind), name, err)
+			return webhookReadError(f, kind, name, want.CredentialsName, err)
 		}
 	}
 
@@ -370,10 +370,10 @@ func (r *Reconciler) releaseWebhooks(ctx context.Context, webhookURL string) err
 			for _, entity := range entities {
 				hook, err := r.getWebhook(ctx, kind, entity.ID)
 				switch {
-				case errors.Is(err, garm.ErrNoWebhooks), garm.IsNotFound(err), garm.IsBadRequest(err):
+				case errors.Is(err, garm.ErrNoWebhooks), garm.IsNotFound(err), garm.IsBadRequest(err), garm.IsPermissionDenied(err):
 					continue
 				case err != nil:
-					return fmt.Errorf("reading the %s of %s: %w", f.webhookKind(kind), entity.FullName(), err)
+					return webhookReadError(f, kind, entity.FullName(), entity.CredentialsName, err)
 				case isManualWebhook(hook, webhookURL):
 					continue
 				}
@@ -391,14 +391,16 @@ func (r *Reconciler) releaseWebhooks(ctx context.Context, webhookURL string) err
 }
 
 // getWebhook reads the webhook of an entity from its forge. Garm starts
-// using credentials a moment after they were updated, and fails to reach the
-// forge with the previous ones if those were revoked, so failures get a few
-// more attempts.
+// using credentials a moment after they were updated, and the forge rejects
+// the previous ones if those were revoked, so failures get a few more
+// attempts. Garm v0.2.2 passes the rejection on, v0.2.1 fails on it. A rate
+// limit of the forge gets none, as it can last an hour.
 func (r *Reconciler) getWebhook(ctx context.Context, kind garm.EntityKind, entityID string) (params.HookInfo, error) {
 	const attempts = 10
 	for attempt := 1; ; attempt++ {
 		hook, err := r.client.GetWebhook(ctx, kind, entityID)
-		if !garm.IsServerError(err) || attempt == attempts {
+		retry := garm.IsServerError(err) || garm.IsForgeUnauthorized(err)
+		if !retry || attempt == attempts {
 			return hook, err
 		}
 		select {
@@ -407,4 +409,19 @@ func (r *Reconciler) getWebhook(ctx context.Context, kind garm.EntityKind, entit
 		case <-time.After(r.opts.RetryInterval):
 		}
 	}
+}
+
+// webhookReadError describes a failure to read the webhook of an entity.
+// Garm passes on some answers of the forge in the words of its own, which
+// would read as if garm refused the request.
+func webhookReadError(f *forge, kind garm.EntityKind, name, credentials string, err error) error {
+	switch {
+	case garm.IsRateLimited(err):
+		err = fmt.Errorf("the forge rate-limits the credentials %s: %w", credentials, err)
+	case garm.IsForgeUnauthorized(err):
+		err = fmt.Errorf("the forge rejects the credentials %s: %w", credentials, err)
+	case garm.IsPermissionDenied(err):
+		err = fmt.Errorf("the credentials %s lack the permission to manage webhooks: %w", credentials, err)
+	}
+	return fmt.Errorf("reading the %s of %s: %w", f.webhookKind(kind), name, err)
 }

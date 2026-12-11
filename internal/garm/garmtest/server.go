@@ -65,6 +65,10 @@ type State struct {
 	// FailingWebhookReads is the number of requests for a webhook that
 	// fail next, like when garm cannot reach the forge.
 	FailingWebhookReads int
+	// WebhookReadFailure is the HTTP status with which the forge refuses
+	// these requests, like http.StatusUnauthorized for a token it revoked.
+	// Zero is for garm not reaching the forge.
+	WebhookReadFailure int
 	// FailingWebhookInstalls makes requests to install a webhook fail
 	// with a server error.
 	FailingWebhookInstalls bool
@@ -72,9 +76,16 @@ type State struct {
 	// install a webhook with a server error after installing it, which
 	// is what garm v0.2.2 does on Gitea.
 	MisreportedWebhookInstalls bool
-	// UnreadableWebhooks makes the forge refuse garm access to webhooks,
-	// like it does for a token without the permission.
-	UnreadableWebhooks bool
+	// UnreadableWebhooks is the HTTP status with which the forge refuses
+	// garm access to webhooks, or zero if it does not: GitHub answers
+	// http.StatusNotFound for a classic token without the scope, and
+	// http.StatusForbidden for an app or a fine-grained token without the
+	// permission.
+	UnreadableWebhooks int
+	// RateLimitedWebhooks makes the forge refuse garm access to webhooks
+	// because the credentials exceeded their rate limit, for which GitHub
+	// answers HTTP 403 like for a missing permission.
+	RateLimitedWebhooks bool
 	// FetchedReleasesURLs lists the URLs for the releases of garm-agent
 	// that the controller fetched. Garm v0.2.2 fetches each one it is sent
 	// to check it, v0.2.1 none.
@@ -286,8 +297,7 @@ func (s *Server) serve(level access, handle handler, r *http.Request) (any, erro
 		return nil, &apiError{http.StatusConflict, e.Error, e.Details}
 	}
 	if level >= authenticated && r.Header.Get("Authorization") != "Bearer "+Token {
-		e := apiparams.UnauthorizedResponse
-		return nil, &apiError{http.StatusUnauthorized, e.Error, e.Details}
+		return nil, &apiError{http.StatusUnauthorized, "Authentication failed", ""}
 	}
 
 	resp, err := handle(st, r)
@@ -339,8 +349,7 @@ func (st *State) login(r *http.Request) (any, error) {
 		return nil, err
 	}
 	if login.Username != st.Admin.Username || login.Password != st.Admin.Password {
-		e := apiparams.UnauthorizedResponse
-		return nil, &apiError{http.StatusUnauthorized, e.Error, e.Details}
+		return nil, &apiError{http.StatusUnauthorized, apiparams.UnauthorizedResponse.Error, ""}
 	}
 	return params.JWTResponse{Token: Token}, nil
 }
@@ -1511,8 +1520,11 @@ func (s *Server) webhooks(kind garm.EntityKind, served func(handler) handler) ht
 		if err != nil {
 			return nil, err
 		}
-		if st.UnreadableWebhooks {
-			return nil, badRequest("repository not found or your PAT does not have access to manage webhooks")
+		switch {
+		case st.RateLimitedWebhooks:
+			return nil, st.forgeError(r, kind, entity, http.StatusForbidden, "API rate limit exceeded for user ID 1. [rate reset in 59m59s]")
+		case st.UnreadableWebhooks != 0:
+			return nil, st.forgeError(r, kind, entity, st.UnreadableWebhooks, "Resource not accessible by integration []")
 		}
 		// Garm only recognizes a webhook by the current URLs of the
 		// controller.
@@ -1522,7 +1534,7 @@ func (s *Server) webhooks(kind garm.EntityKind, served func(handler) handler) ht
 		case http.MethodGet:
 			if st.FailingWebhookReads > 0 {
 				st.FailingWebhookReads--
-				return nil, &apiError{http.StatusInternalServerError, "Server error", ""}
+				return nil, st.forgeError(r, kind, entity, st.WebhookReadFailure, "")
 			}
 			if !own && !manual {
 				return nil, notFound()
@@ -1570,6 +1582,42 @@ func (s *Server) webhooks(kind garm.EntityKind, served func(handler) handler) ht
 		}
 		serve.ServeHTTP(w, r)
 	})
+}
+
+// forgeError returns how the controller answers a request for the webhook
+// of an entity that the forge refused with status, or that did not reach
+// the forge if status is zero. Garm v0.2.2 passes on a 401 and a 403 of the
+// forge, with the error of go-github for the 403, which ends with message,
+// and garm v0.2.1 fails on them.
+func (st *State) forgeError(r *http.Request, kind garm.EntityKind, entity *Entity, status int, message string) error {
+	// Garm lists the webhooks of the entity first, whatever the request.
+	prefix := "error fetching webhook info: "
+	switch {
+	case r.Method == http.MethodPost:
+		prefix = "error installing webhook: "
+	case r.Method == http.MethodDelete:
+		prefix = "error uninstalling webhook: "
+	case kind == garm.Repository:
+		prefix = "error getting webhook info: "
+	}
+	prefix += "error listing hooks: "
+	switch {
+	case status == http.StatusNotFound:
+		return badRequest("%srepository not found or your PAT does not have access to manage webhooks", prefix)
+	case status == http.StatusUnauthorized && st.isV022():
+		return &apiError{http.StatusUnauthorized, "Not Authorized", ""}
+	case status == http.StatusForbidden && st.isV022():
+		hooks := "orgs/" + entity.Name + "/hooks"
+		switch kind {
+		case garm.Repository:
+			hooks = "repos/" + entity.Owner + "/" + entity.Name + "/hooks"
+		case garm.ForgeInstance:
+			hooks = "admin/hooks"
+		}
+		return &apiError{http.StatusForbidden, "Forbidden", fmt.Sprintf("%serror fetching hooks: forbidden: GET %s/%s?per_page=100: 403 %s",
+			prefix, strings.TrimSuffix(entity.Endpoint.APIBaseURL, "/"), hooks, message)}
+	}
+	return &apiError{http.StatusInternalServerError, "Server error", ""}
 }
 
 // webhookURL returns the URL garm installs its webhooks for.

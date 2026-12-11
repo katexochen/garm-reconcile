@@ -260,9 +260,9 @@ func (r *Reconciler) exportEntity(ctx context.Context, f *forge, kind garm.Entit
 	switch {
 	case err == nil:
 		entity.InstallWebhook = !isManualWebhook(hook, r.cfg.Controller.WebhookURL)
-	case garm.IsNotFound(err), errors.Is(err, garm.ErrNoWebhooks), garm.IsBadRequest(err):
+	case garm.IsNotFound(err), errors.Is(err, garm.ErrNoWebhooks), garm.IsBadRequest(err), garm.IsPermissionDenied(err):
 	default:
-		return entity, fmt.Errorf("reading the %s of %s: %w", f.webhookKind(kind), name, err)
+		return entity, webhookReadError(f, kind, name, have.CredentialsName, err)
 	}
 
 	pools, err := r.client.ListEntityPools(ctx, kind, have.ID)

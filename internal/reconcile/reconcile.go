@@ -123,7 +123,8 @@ type Options struct {
 	// that is being removed. It defaults to 5 seconds.
 	PollInterval time.Duration
 	// RetryInterval is the time between attempts to read a webhook from a
-	// forge that garm fails to reach. It defaults to 1 second.
+	// forge that garm fails to reach or that rejects the credentials garm
+	// uses for a moment. It defaults to 1 second.
 	RetryInterval time.Duration
 }
 

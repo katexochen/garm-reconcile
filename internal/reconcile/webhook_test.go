@@ -16,7 +16,12 @@ package reconcile_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,18 +167,116 @@ func TestManualWebhookIsLeftAlone(t *testing.T) {
 }
 
 func TestWebhooksOutOfReach(t *testing.T) {
-	// The token of the credentials may not read webhooks.
-	srv := garmtest.NewServer(t)
-	srv.State(func(st *garmtest.State) { st.ManageWebhooks, st.UnreadableWebhooks = true, true })
-	cfg := desiredState()
-	run{srv: srv, cfg: cfg}.ensure(t)
-	assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+	// The token of the credentials may not read webhooks, for which GitHub
+	// answers 404 or 403 depending on the kind of token. Garm v0.2.1 fails
+	// on a 403.
+	for _, tt := range []struct {
+		version   string
+		forge     int
+		wantErr   string
+		readsFail bool
+	}{
+		{version: "v0.2.1", forge: http.StatusNotFound, wantErr: "garm: Bad Request"},
+		{version: "v0.2.2", forge: http.StatusNotFound, wantErr: "garm: Bad Request"},
+		{version: "v0.2.1", forge: http.StatusForbidden, wantErr: "garm: Server error", readsFail: true},
+		{version: "v0.2.2", forge: http.StatusForbidden, wantErr: "the credentials main lack the permission to manage webhooks: garm: Forbidden"},
+	} {
+		srv := garmtest.NewServer(t)
+		srv.State(func(st *garmtest.State) {
+			st.Controller.Version = tt.version
+			st.ManageWebhooks, st.UnreadableWebhooks = true, tt.forge
+		})
+		cfg := desiredState()
+		ensureErr := func(cfg *config.Config) error {
+			rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
+			return rec.Ensure(context.Background())
+		}
+		if err := ensureErr(cfg); tt.readsFail {
+			if err == nil || !strings.Contains(err.Error(), "reading the github webhook of owner/repo: "+tt.wantErr) {
+				t.Errorf("Ensure() with garm %s and a forge answering %d = %v, want it to fail reading the webhook", tt.version, tt.forge, err)
+			}
+			continue
+		} else if err != nil {
+			t.Fatalf("Ensure() with garm %s and a forge answering %d: %v", tt.version, tt.forge, err)
+		}
+		assertEqual(t, "changes of the second run", run{srv: srv, cfg: cfg}.ensure(t), nil)
+		if _, err := export(t, srv, cfg.Admin); err != nil {
+			t.Errorf("Export() with garm %s and a forge answering %d: %v", tt.version, tt.forge, err)
+		}
 
-	rec, _ := run{srv: srv, cfg: withWebhook()}.reconciler(t)
-	err := rec.Ensure(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "reading the github webhook of my-org: garm: Bad Request") {
-		t.Errorf("Ensure() = %v, want it to fail reading the declared webhook", err)
+		// garm's webhooks are released before the URL changes, which
+		// cannot find any.
+		cfg.Controller.WebhookURL = "https://new.example.com/webhooks"
+		assertEqual(t, "changes with a new webhook URL", run{srv: srv, cfg: cfg}.ensure(t), []string{"update controller (webhook_url)"})
+
+		err := ensureErr(withWebhook())
+		if err == nil || !strings.Contains(err.Error(), "reading the github webhook of my-org: "+tt.wantErr) {
+			t.Errorf("Ensure() with garm %s and a forge answering %d = %v, want it to fail reading the declared webhook with %q",
+				tt.version, tt.forge, err, tt.wantErr)
+		}
 	}
+}
+
+// Garm v0.2.2 refuses the credentials access to webhooks while they are
+// rate-limited like it does without the permission. That is no reason to
+// leave out or remove a webhook.
+func TestRateLimitedWebhooks(t *testing.T) {
+	srv := garmtest.NewServer(t)
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks = true })
+	cfg := withWebhook()
+	repo := cfg.GitHub.Repositories["owner/repo"]
+	repo.InstallWebhook = true
+	cfg.GitHub.Repositories["owner/repo"] = repo
+	run{srv: srv, cfg: cfg}.ensure(t)
+	srv.State(func(st *garmtest.State) { st.RateLimitedWebhooks = true })
+
+	const wantErr = "reading the github webhook of owner/repo: the forge rate-limits the credentials main: garm: Forbidden: "
+	for _, cfg := range []*config.Config{cfg, desiredState()} {
+		rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
+		err := rec.Ensure(context.Background())
+		if err == nil || !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("Ensure() with install_webhook %t = %v, want an error with %q",
+				cfg.GitHub.Repositories["owner/repo"].InstallWebhook, err, wantErr)
+		}
+	}
+	if _, err := export(t, srv, cfg.Admin); err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("Export() = %v, want an error with %q", err, wantErr)
+	}
+
+	// The webhooks stay where garm finds them.
+	moved := *cfg
+	moved.Controller.WebhookURL = "https://new.example.com/webhooks"
+	rec, _ := run{srv: srv, cfg: &moved}.reconciler(t)
+	if err := rec.Ensure(context.Background()); err == nil || !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("Ensure() with a new webhook URL = %v, want an error with %q", err, wantErr)
+	}
+	srv.State(func(st *garmtest.State) {
+		assertEqual(t, "webhook URL", st.Controller.WebhookURL, cfg.Controller.WebhookURL)
+		st.RateLimitedWebhooks = false
+	})
+	assertEqual(t, "changes once the limit is lifted", run{srv: srv, cfg: &moved}.ensure(t), []string{
+		"delete github webhook owner/repo",
+		"delete github webhook my-org",
+		"update controller (webhook_url)",
+		"create github webhook owner/repo",
+		"create github webhook my-org",
+	})
+}
+
+// GitHub refuses garm access to webhooks without the permission, so garm
+// cannot remove the webhook it installed before.
+func TestOwnWebhookOutOfReachIsLeftInPlace(t *testing.T) {
+	srv := garmtest.NewServer(t)
+	srv.State(func(st *garmtest.State) { st.ManageWebhooks = true })
+	run{srv: srv, cfg: withWebhook()}.ensure(t)
+	srv.State(func(st *garmtest.State) { st.UnreadableWebhooks = http.StatusForbidden })
+
+	assertEqual(t, "changes without a declared webhook", run{srv: srv, cfg: desiredState()}.ensure(t), nil)
+	srv.State(func(st *garmtest.State) {
+		if st.Entities[garm.Organization][0].Webhook == nil {
+			t.Error("the webhook of the organization is gone")
+		}
+	})
 }
 
 func TestWebhookWithoutWebhookManagement(t *testing.T) {
@@ -189,21 +292,72 @@ func TestWebhookWithoutWebhookManagement(t *testing.T) {
 }
 
 func TestWebhookReadIsRetried(t *testing.T) {
-	cfg := withWebhook()
+	// The forge cannot be reached, or rejects the token garm still uses
+	// after it was replaced, which garm v0.2.2 passes on.
+	for _, tt := range []struct {
+		version string
+		forge   int
+		wantErr string
+	}{
+		{version: "v0.2.1", wantErr: "garm: Server error"},
+		{version: "v0.2.2", wantErr: "garm: Server error"},
+		{version: "v0.2.1", forge: http.StatusUnauthorized, wantErr: "garm: Server error"},
+		{version: "v0.2.2", forge: http.StatusUnauthorized, wantErr: "the forge rejects the credentials main: garm: Not Authorized (HTTP 401)"},
+	} {
+		cfg := withWebhook()
+		srv := garmtest.NewServer(t)
+		srv.State(func(st *garmtest.State) {
+			st.Controller.Version = tt.version
+			st.ManageWebhooks, st.WebhookReadFailure = true, tt.forge
+		})
+		run{srv: srv, cfg: cfg}.ensure(t)
+
+		srv.State(func(st *garmtest.State) { st.FailingWebhookReads = 3 })
+		assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), nil)
+
+		srv.State(func(st *garmtest.State) { st.FailingWebhookReads = 100 })
+		rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
+		err := rec.Ensure(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "reading the github webhook of owner/repo: "+tt.wantErr) {
+			t.Errorf("Ensure() with garm %s and a forge answering %d = %v, want it to give up reading the webhook with %q",
+				tt.version, tt.forge, err, tt.wantErr)
+		}
+	}
+}
+
+// A token that garm itself rejects does not become valid by waiting.
+func TestWebhookReadWithRejectedTokenIsNotRetried(t *testing.T) {
 	srv := garmtest.NewServer(t)
 	srv.State(func(st *garmtest.State) { st.ManageWebhooks = true })
-	run{srv: srv, cfg: cfg}.ensure(t)
-
-	// GARM fails to reach the forge until it uses the new credentials.
-	srv.State(func(st *garmtest.State) { st.FailingWebhookReads = 3 })
-	assertEqual(t, "changes", run{srv: srv, cfg: cfg}.ensure(t), nil)
-
-	srv.State(func(st *garmtest.State) { st.FailingWebhookReads = 100 })
-	rec, _ := run{srv: srv, cfg: cfg}.reconciler(t)
-	err := rec.Ensure(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "reading the github webhook of owner/repo: garm: Server error") {
-		t.Errorf("Ensure() = %v, want it to give up reading the webhook", err)
+	run{srv: srv, cfg: withWebhook()}.ensure(t)
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
 	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var reads atomic.Int32
+	rejecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/webhook") {
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		reads.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error": "Authentication failed", "details": ""}`))
+	}))
+	t.Cleanup(rejecting.Close)
+
+	client, err := garm.NewClient(rejecting.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := reconcile.New(client, withWebhook(), reconcile.Options{RetryInterval: time.Millisecond})
+	err = rec.Ensure(context.Background())
+	if want := "reading the github webhook of owner/repo: garm: Authentication failed (HTTP 401)"; err == nil || !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("Ensure() = %v, want an error ending with %q", err, want)
+	}
+	assertEqual(t, "webhook reads", reads.Load(), 1)
 }
 
 func TestWebhookInstallThatGarmMisreports(t *testing.T) {

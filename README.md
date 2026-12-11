@@ -198,6 +198,12 @@ garm has no webhooks for enterprises.
 A webhook that was added by hand for the `webhook_url` of the controller
 counts as installed and is never removed. Where the token of the credentials
 may not read webhooks, `install_webhook` is an error, and nothing is removed.
+With garm v0.2.1, `plan`, `apply` and `export` fail instead, also without
+`install_webhook`, where the forge answers with HTTP 403, as GitHub does for
+an app or a fine-grained token without the permission for webhooks: that
+release reports it as an error of its own. While the forge rate-limits the
+credentials, the three fail with either release, as nothing tells then
+whether a webhook is installed.
 
 When `webhook_url` changes, garm's webhooks are removed before and installed
 again after the change. A changed `webhook_secret` does not reach a webhook

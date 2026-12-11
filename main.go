@@ -317,7 +317,7 @@ func (c cli) export(ctx context.Context, args []string) error {
 		return err
 	}
 	cfg, refused, err := reconcile.Export(ctx, client, username)
-	if profile != nil && garm.IsUnauthorized(err) {
+	if profile != nil && garm.IsTokenRejected(err) {
 		return fmt.Errorf("garm rejected the token of the garm-cli profile %s, log in again with garm-cli profile login: %w", profile.Name, err)
 	}
 	if err != nil {

@@ -54,8 +54,10 @@ upstream. Where a change lands, the workaround named with it can go.
   v0.2.2 keeps the URL with the cache.
 - **New credentials take effect a moment after the update returns.** A
   request that needs the forge right after it, like reading a webhook, fails
-  with HTTP 500 if the previous token was revoked. Workaround: `getWebhook`
-  retries.
+  if the previous token was revoked: v0.2.1 answers with HTTP 500, v0.2.2
+  passes on the 401 of the forge with the code "Not Authorized", like for a
+  rejected login. Only the code tells either from garm rejecting the token of
+  the request, "Authentication failed". Workaround: `getWebhook` retries.
 - **An installed webhook is never updated.** A new webhook secret of an
   entity is stored, but the webhook in the forge keeps signing with the old
   one. After a change of the controller's `webhook_url`, garm no longer
@@ -128,6 +130,14 @@ upstream. Where a change lands, the workaround named with it can go.
   where garm otherwise ignores case. Workaround: `createEntity` in
   `internal/reconcile/entities.go` sends the name the way garm spells the
   endpoint.
+- **A rate limit of the forge looks like a missing permission.** Since
+  v0.2.2, `parseError` in `util/github/client.go` turns every 403 of the
+  forge into `ErrForbidden`, which the API answers with HTTP 403
+  "Forbidden". GitHub answers its primary and secondary rate limits with a
+  403, and go-github makes one up while a limit lasts, without sending the
+  request. Only the text of the details tells them from a missing
+  permission. v0.2.1 answers both with HTTP 500. Workaround:
+  `garm.IsRateLimited` looks for the rate limit in the details.
 - **Garm checks on its runners every five minutes, which is not
   configurable** (`PoolReapTimeoutInterval` in `runner/common/pool.go`). An
   option in `config.toml` would do.

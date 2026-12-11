@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	apiparams "github.com/cloudbase/garm/apiserver/params"
 )
@@ -60,10 +61,63 @@ func IsNotInitialized(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Code == apiparams.InitializationRequired.Error
 }
 
-// IsUnauthorized reports whether garm rejected the login.
+// IsUnauthorized reports whether garm answered with HTTP 401, which it does
+// when it rejects a login or the token of a request, and since v0.2.2 when
+// the forge rejects the credentials garm used for the request.
 func IsUnauthorized(err error) bool {
 	var apiErr *Error
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized
+}
+
+// authenticationFailed is the code of garm's answer to a request with a
+// token it does not accept. Its other answers with HTTP 401 have the code
+// "Not Authorized", except for a user who is not an admin, which has none.
+const authenticationFailed = "Authentication failed"
+
+// IsTokenRejected reports whether garm rejected the token a request was
+// made with, for example because it expired.
+func IsTokenRejected(err error) bool {
+	var apiErr *Error
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnauthorized && apiErr.Code == authenticationFailed
+}
+
+// IsForgeUnauthorized reports whether the forge rejected the credentials
+// garm used for a request other than a login. Garm v0.2.1 answers that with
+// a server error.
+func IsForgeUnauthorized(err error) bool {
+	return IsUnauthorized(err) && !IsTokenRejected(err)
+}
+
+// IsPermissionDenied reports whether the forge refused a request for lack
+// of a permission of the credentials garm used. Garm v0.2.1 answers that
+// with a server error.
+func IsPermissionDenied(err error) bool {
+	return isForbidden(err) && !IsRateLimited(err)
+}
+
+// IsRateLimited reports whether the forge refused a request because the
+// credentials garm used exceeded a rate limit. Garm v0.2.2 answers that with
+// the same HTTP 403 "Forbidden" as a missing permission, also where
+// go-github refuses the request itself while a limit lasts, so only the
+// details tell them apart. They end with the error of go-github, whose
+// message names the rate limit, and which for a primary limit also gives
+// the time until the reset, whatever the forge's message. Garm v0.2.1, and
+// v0.2.2 for a forge answering HTTP 429, answer a rate limit with a server
+// error.
+func IsRateLimited(err error) bool {
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusForbidden {
+		return false
+	}
+	details := strings.ToLower(apiErr.Details)
+	return strings.Contains(details, "rate limit") || strings.Contains(details, "[rate reset in ")
+}
+
+// isForbidden reports whether garm answered with HTTP 403, which garm v0.2.2
+// does when the forge refuses a request with it.
+func isForbidden(err error) bool {
+	var apiErr *Error
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden
 }
 
 // IsNotFound reports whether garm does not know the requested resource.
